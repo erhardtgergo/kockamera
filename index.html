@@ -934,20 +934,22 @@ function drawAuto(){
    Stability is judged on the measured colors (Lab), not on the guessed color names: a sticker
    whose color sits between two names flickered and the face was never captured, which shifted
    every later face into the wrong slot. */
-var stableN=0, prevLab=null, capturedLab=null, STABLE_NEED=7, armed=true, lostN=0, capT=0;
+var stableN=0, prevLab=null, capturedLab=null, STABLE_NEED=5, armed=true, lostN=0, capT=0;
 function sampLab(samp){ return samp.map(function(s){ return s? rgb2lab(s[0],s[1],s[2]) : null; }); }
-function labMove(a,b){ var mx=0; for(var i=0;i<9;i++){ if(!a[i]||!b[i]) continue; mx=Math.max(mx,Math.sqrt(d2(a[i],b[i]))); } return mx; }
+/* how much the face moved: the second largest sticker change, so one glary sticker does not count */
+function labMove(a,b){ var m=[]; for(var i=0;i<9;i++){ if(!a[i]||!b[i]) continue; m.push(Math.sqrt(d2(a[i],b[i]))); } m.sort(function(x,y){return y-x;}); return m.length>1?m[1]:(m[0]||0); }
 function labChanged(a,b){ var n=0; for(var i=0;i<9;i++){ if(!a[i]||!b[i]) continue; if(Math.sqrt(d2(a[i],b[i]))>18) n++; } return n; }
 function setStatus(t){ var el=$('scanStatus'); el.hidden=!t; el.textContent=t||''; }
 function autoTick(){
   if(scanMode!=='auto'){ setStatus(''); return; }
   if(mode==='photo'){ setStatus(lastSamp?T('stPhotoFound'):T('stNotFound')); return; }
-  if(!lastSamp){ stableN=0; prevLab=null; if(++lostN>=3) armed=true; setStatus(armed?T('stSearching'):T('stCaptured')); return; }
+  /* a frame or two without the face (motion blur, glare) does not restart the countdown */
+  if(!lastSamp){ if(++lostN>=3){ stableN=0; prevLab=null; armed=true; } if(lostN>=3) setStatus(T('stSearching')); return; }
   lostN=0;
-  if(lastSamp.filter(function(s){ return s && !isDark(s); }).length<8){ stableN=0; prevLab=null; setStatus(T('stSearching')); return; }
   var L=sampLab(lastSamp);
-  if(!armed){ if(capturedLab && labChanged(L,capturedLab)>=3 && performance.now()-capT>1000) armed=true; else { stableN=0; prevLab=L; setStatus(T('stCaptured')); return; } }
-  stableN = (prevLab && labMove(L,prevLab)<14) ? stableN+1 : 0; prevLab=L;
+  if(!armed){ if(capturedLab && labChanged(L,capturedLab)>=3 && performance.now()-capT>800) armed=true; else { stableN=0; prevLab=L; setStatus(T('stCaptured')); return; } }
+  var mv= prevLab ? labMove(L,prevLab) : 99;
+  stableN = mv<24 ? stableN+1 : (mv<40 ? Math.max(0,stableN-1) : 0); prevLab=L;
   setStatus(T('stHold', Math.min(100,Math.round(stableN/STABLE_NEED*100))));
   if(stableN>=STABLE_NEED) grab();
 }
