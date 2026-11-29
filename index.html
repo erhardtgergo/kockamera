@@ -971,12 +971,16 @@ function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>80){ lastT=t|
 /* A face shown again by mistake: compare with every face already captured, in all 4 turns. */
 function rotCell(k){ var r=(k/3)|0, c=k%3; return c*3+(2-r); }
 function findDuplicate(samp){
-  var L=sampLab(samp);
+  /* compared both by color name and by measured color: lighting and glare change between two views
+     of the same face, so either one agreeing on all but one sticker is enough */
+  var L=sampLab(samp), P=samp.map(function(x){ return x? prelim(x) : null; });
   for(var j=0;j<6;j++){ if(!scanned[j] || j===scanIdx) continue; var f=SCAN_FACES[j];
-    for(var t=0;t<4;t++){ var hit=0, n=0;
+    for(var t=0;t<4;t++){ var hitL=0, hitP=0, n=0;
       for(var k=0;k<9;k++){ if(k===4||!L[k]) continue; var m=k; for(var q=0;q<t;q++) m=rotCell(m);
-        var rw=raw[f*9+m]; if(!rw) continue; n++; if(Math.sqrt(d2(L[k],rgb2lab(rw[0],rw[1],rw[2])))<16) hit++; }
-      if(n>=6 && hit>=n-1) return j; } }
+        var rw=raw[f*9+m]; if(!rw) continue; n++;
+        if(Math.sqrt(d2(L[k],rgb2lab(rw[0],rw[1],rw[2])))<22) hitL++;
+        var c=colors[f*9+m]; if(P[k]!=null && (P[k]===c || P[k]===prelim(rw))) hitP++; }
+      if(n>=6 && (hitL>=n-1 || hitP>=n-1)) return j; } }
   return -1;
 }
 /* With 5 faces known, the 6th follows: every piece is unique, has no same or opposite colors,
@@ -1303,7 +1307,7 @@ document.querySelectorAll('.langbtn').forEach(function(b){ b.onclick=function(){
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet();
 setTimeout(initSolver, 300);
-window.__vc={ guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); }, get colors(){return colors;}, get scanned(){return scanned;}, inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN_FACES[k]; scanned=[true,true,true,true,true,true]; scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var t0=performance.now(), res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; }, rawPre:function(){ return raw.map(function(r){ return r?prelim(r):null; }); } };
+window.__vc={ guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); }, get colors(){return colors;}, get scanned(){return scanned;}, inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN_FACES[k]; scanned=[true,true,true,true,true,true]; scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var t0=performance.now(), res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; }, dup:function(){ drawFrame(); det=detectNow(); var sm=sampleCells(); return sm? findDuplicate(sm) : -2; }, rawPre:function(){ return raw.map(function(r){ return r?prelim(r):null; }); } };
 })();
 </script>
 
