@@ -1,4 +1,4 @@
-# Camera Cube Solver / Kockamera
+# Camera Cube Solver / KocKamera
 
 Void Cube Solver / Lyukas Kocka Megoldó
 
