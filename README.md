@@ -1,7 +1,5 @@
-# Lyukas Kocka Megoldó
+# Void Cube Solver / Lyukas Kocka Megoldó
 
-Void Cube (középső elemek nélküli 3×3-as Rubik-kocka) beolvasása élő kamerával vagy fotóval, színjavítás, hibakereső (hiányzó, elcsavart sarok, megfordított él), és animált 3D megoldás lépésről lépésre.
+Scan a Void Cube (3×3 without center pieces) with the live camera or photos, fix colors, find faults (missing or twisted corner, flipped edge), and follow an animated 3D solution step by step. English and Hungarian UI, classic and gold–pink color schemes.
 
-Egyetlen statikus `index.html`, GitHub Pages-ről fut. Külső könyvtárak: three.js r128 (3D), cubejs 1.3.2 (Kociemba-féle kétfázisú megoldó).
-
-Az élő kamerához https kell (GitHub Pages ezt adja), és a böngészőnek engedélyt kell adni a kamera használatára.
+Single static `index.html`, served by GitHub Pages. Libraries: three.js r128 (3D), cubejs 1.3.2 (two-phase solver). The live camera needs https and camera permission in the browser.
