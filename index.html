@@ -41,6 +41,13 @@ h2{font-family:var(--f-display);font-size:1.15rem;margin:0}
 .lang{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
 .langbtn{font:600 .78rem var(--f-mono);border:0;background:var(--surface);color:var(--muted);padding:5px 10px;cursor:pointer}
 .langbtn[aria-checked="true"]{background:var(--accent);color:var(--accent-ink)}
+.glare{margin:0;font-size:.85rem;color:var(--warn)}
+.modes{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;align-self:flex-start}
+.modebtn{font:600 .85rem var(--f-body);border:0;background:var(--surface);color:var(--muted);padding:8px 14px;cursor:pointer}
+.modebtn[aria-checked="true"]{background:var(--accent);color:var(--accent-ink)}
+.scanstatus{margin:0;font-size:.9rem;font-weight:600;color:var(--ink)}
+.viewbtns{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+.viewbtns .btn{min-height:40px;min-width:40px;padding:4px 8px;font-size:1.1rem;opacity:.92}
 .pill{font-size:.78rem;padding:4px 10px;border-radius:999px;background:var(--surface-2);color:var(--muted);white-space:nowrap}
 .pill.ok{color:var(--ok)} .pill.busy{color:var(--warn)}
 nav.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--surface-2);padding:4px;border-radius:12px}
@@ -160,6 +167,9 @@ button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px soli
   <!-- SCAN -->
   <section class="view" id="view-scan">
     <div class="panel">
+      <div class="modes" role="radiogroup">
+        <button class="modebtn" role="radio" data-mode="auto" data-t="modeAuto"></button><button class="modebtn" role="radio" data-mode="grid" data-t="modeGrid"></button>
+      </div>
       <div class="stage" id="stage">
         <canvas id="stageCanvas" width="640" height="480"></canvas>
         <div class="empty" id="stageEmpty">
@@ -170,13 +180,15 @@ button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px soli
           </div>
         </div>
       </div>
-      <div class="sizer"><label for="guideSize" data-t="gridSize"></label><input type="range" id="guideSize" min="20" max="98" value="62"></div>
+      <p class="scanstatus" id="scanStatus" hidden></p>
+      <div class="sizer" id="sizerRow"><label for="guideSize" data-t="gridSize"></label><input type="range" id="guideSize" min="20" max="98" value="62"></div>
       <div class="row">
         <button class="btn primary" id="grabBtn" disabled data-t="grab"></button>
         <button class="btn" id="camBtn2" data-t="liveCam"></button>
         <label class="btn"><span data-t="photo"></span><input type="file" id="photoIn2" accept="image/*" capture="environment"></label>
         <label class="btn"><span data-t="gallery"></span><input type="file" id="galleryIn" accept="image/*"></label>
       </div>
+      <p class="glare" id="glareNote" data-t="glareNote" hidden></p>
       <p class="muted" id="camNote" style="margin:0;font-size:.82rem" hidden></p>
     </div>
     <div class="panel">
@@ -185,7 +197,8 @@ button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px soli
         <div><h3 id="instrTitle"></h3><p id="instrText"></p></div>
       </div>
       <div class="steps" id="steps"></div>
-      <p class="muted" style="margin:0;font-size:.85rem" data-t="scanHint"></p>
+      <p class="muted" id="autoHint" style="margin:0;font-size:.85rem" data-t="autoHint"></p>
+      <p class="muted" id="gridHint" style="margin:0;font-size:.85rem" data-t="scanHint"></p>
       <button class="btn" id="toCheck" data-t="toCheck"></button>
     </div>
   </section>
@@ -214,7 +227,8 @@ button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px soli
   <!-- SOLVE -->
   <section class="view" id="view-solve" hidden>
     <div class="panel">
-      <div class="three" id="three"><span class="hint" data-t="dragHint"></span><button class="btn reset" id="resetView" data-t="resetView"></button></div>
+      <div class="three" id="three"><span class="hint" data-t="dragHint"></span><button class="btn reset" id="resetView" data-t="resetView"></button>
+        <div class="viewbtns"><button class="btn" data-rot="left" aria-label="⟲">⟲</button><button class="btn" data-rot="up" aria-label="⤒">⤒</button><button class="btn" data-rot="down" aria-label="⤓">⤓</button><button class="btn" data-rot="right" aria-label="⟳">⟳</button></div></div>
     </div>
     <div class="panel">
       <p class="orient" id="orient"></p>
@@ -453,6 +467,108 @@ var VC = (function () {
 })();
 if (typeof module !== 'undefined') module.exports = VC;
 
+/* ===== Face tracker: finds one face of the cube in a frame, no grid alignment needed =====
+   1. Stickers are bright patches enclosed by the black plastic body: label the non-dark connected
+      components and keep the sticker-sized ones that are mostly ringed by dark pixels.
+   2. Fit the 3x3 face to those blobs: every pair of blobs, read as two neighbouring stickers,
+      proposes a position, size and rotation; the proposal that explains the most blobs wins and
+      is refined to an affine map (this absorbs a tilted, slightly perspective view).
+   3. The caller samples the 8 sticker spots through that map, so missing or glary blobs do not matter. */
+var FaceTracker = (function(){
+  var GRID=[]; for(var r=0;r<3;r++) for(var c=0;c<3;c++) if(!(r===1&&c===1)) GRID.push({cell:r*3+c, gx:c-1, gy:r-1, corner:(r!==1&&c!==1)});
+  /* where a blob centroid sits, in grid units (rounded corner stickers sit a little inward) */
+  function blobPos(g){ var k=g.corner?0.88:1; return [g.gx*k, g.gy*k]; }
+  var NEIGH=[]; GRID.forEach(function(a){ GRID.forEach(function(b){ if(a!==b && Math.abs(a.gx-b.gx)+Math.abs(a.gy-b.gy)===1) NEIGH.push([a,b]); }); });
+
+  function blobs(data, W, H){
+    var N=W*H, dark=new Uint8Array(N), lab=new Int32Array(N).fill(-1), i, k;
+    for(i=0,k=0;i<N;i++,k+=4){ var r=data[k],g=data[k+1],b=data[k+2], mx=Math.max(r,g,b), mn=Math.min(r,g,b);
+      var v=mx/255, s=mx?(mx-mn)/mx:0; dark[i]= (v<0.14 || (v<0.32 && s<0.45)) ? 1 : 0; }
+    var comps=[], stack=new Int32Array(N);
+    for(i=0;i<N;i++){ if(dark[i]||lab[i]>=0) continue;
+      var id=comps.length, sp=0, area=0, sx=0, sy=0, x0=W, y0=H, x1=0, y1=0;
+      stack[sp++]=i; lab[i]=id;
+      while(sp){ var p=stack[--sp], x=p%W, y=(p/W)|0; area++; sx+=x; sy+=y;
+        if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+        if(x>0&&!dark[p-1]&&lab[p-1]<0){lab[p-1]=id;stack[sp++]=p-1;}
+        if(x<W-1&&!dark[p+1]&&lab[p+1]<0){lab[p+1]=id;stack[sp++]=p+1;}
+        if(y>0&&!dark[p-W]&&lab[p-W]<0){lab[p-W]=id;stack[sp++]=p-W;}
+        if(y<H-1&&!dark[p+W]&&lab[p+W]<0){lab[p+W]=id;stack[sp++]=p+W;} }
+      comps.push({id:id, area:area, cx:sx/area, cy:sy/area, x0:x0,y0:y0,x1:x1,y1:y1});
+    }
+    var minA=N*0.0012, maxA=N*0.07, out=[];
+    comps.forEach(function(c){
+      if(c.area<minA||c.area>maxA) return;
+      var bw=c.x1-c.x0+1, bh=c.y1-c.y0+1; if(c.area/(bw*bh)<0.35) return; if(bw>3*bh||bh>3*bw) return;
+      if(c.x0<1||c.y0<1||c.x1>W-2||c.y1>H-2) return;
+      var ring=0, rd=0;
+      for(var x=c.x0-2;x<=c.x1+2;x++) for(var y=c.y0-2;y<=c.y1+2;y++){
+        if(x<0||y<0||x>=W||y>=H) continue; var q=y*W+x; if(lab[q]===c.id) continue;
+        var near=false; for(var dx=-2;dx<=2&&!near;dx++) for(var dy=-2;dy<=2;dy++){ var xx=x+dx, yy=y+dy; if(xx>=0&&yy>=0&&xx<W&&yy<H&&lab[yy*W+xx]===c.id){near=true;break;} }
+        if(!near) continue; ring++; if(dark[q]) rd++; }
+      if(ring && rd/ring>0.5) out.push(c);
+    });
+    return out;
+  }
+
+  function detect(data, W, H){
+    var cand=blobs(data,W,H); if(cand.length<4) return null;
+    var best=null, n=cand.length;
+    for(var a=0;a<n;a++) for(var b=0;b<n;b++){ if(a===b) continue;
+      var A=cand[a], B=cand[b], dAB=Math.hypot(B.cx-A.cx,B.cy-A.cy);
+      /* neighbours: their distance is about one sticker pitch, a bit more than a sticker's size */
+      var sz=Math.sqrt((A.area+B.area)/2); if(dAB<sz*0.8||dAB>sz*2.6) continue;
+      for(var e=0;e<NEIGH.length;e++){ var pr=NEIGH[e];
+        var ga=blobPos(pr[0]), gb=blobPos(pr[1]);
+        /* similarity z = s*g + t in complex numbers */
+        var gdx=gb[0]-ga[0], gdy=gb[1]-ga[1], pdx=B.cx-A.cx, pdy=B.cy-A.cy, den=gdx*gdx+gdy*gdy;
+        var sr=(pdx*gdx+pdy*gdy)/den, si=(pdy*gdx-pdx*gdy)/den, rot=Math.atan2(si,sr);
+        if(Math.abs(rot)>0.7) continue; /* the cube is held roughly upright */
+        var M=[sr,-si,A.cx-(sr*ga[0]-si*ga[1]), si,sr,A.cy-(si*ga[0]+sr*ga[1])];
+        var h=score(M, cand, Math.hypot(sr,si)); if(h && (!best || h.score>best.score)) best=h;
+      }
+    }
+    if(!best || best.count<5) return null;
+    /* refine to an affine map with all matched blobs */
+    for(var it=0;it<2;it++){ var M2=affineFit(best.pairs); if(!M2) break;
+      var h2=score(M2, cand, Math.sqrt(Math.abs(M2[0]*M2[4]-M2[1]*M2[3]))); if(h2 && h2.count>=best.count) best=h2; else break; }
+    best.W=W; best.H=H; best.blobs=cand; return best;
+  }
+  function score(M, cand, pitch){
+    if(pitch<4) return null;
+    var used={}, pairs=[], err=0, tol=0.38*pitch;
+    GRID.forEach(function(g){ var p=blobPos(g), x=M[0]*p[0]+M[1]*p[1]+M[2], y=M[3]*p[0]+M[4]*p[1]+M[5], bi=-1, bd=tol;
+      cand.forEach(function(c,i){ var d=Math.hypot(c.cx-x,c.cy-y); if(d<bd && !used[i]){ bd=d; bi=i; } });
+      if(bi>=0){ used[bi]=1; pairs.push([p,[cand[bi].cx,cand[bi].cy],g.cell,bi]); err+=bd/pitch; } });
+    if(pairs.length<3) return null;
+    /* the middle of a face is the hole: a full-size sticker there means the grid is off by one */
+    var cx=M[2], cy=M[5], pen=0;
+    cand.forEach(function(c){ if(Math.hypot(c.cx-cx,c.cy-cy)<0.35*pitch && c.area>0.4*pitch*pitch) pen+=30; });
+    /* stickers of one face have similar sizes */
+    var ar=pairs.map(function(p){ return cand[p[3]].area; }), am=ar.reduce(function(x,y){return x+y;},0)/ar.length,
+        cv=Math.sqrt(ar.reduce(function(x,y){return x+(y-am)*(y-am);},0)/ar.length)/am;
+    return {M:M, pitch:pitch, count:pairs.length, pairs:pairs, cells:pairs.map(function(p){return p[2];}), score: pairs.length*10 - err*4 - pen - cv*8 + pitch*0.01};
+  }
+  function affineFit(pairs){
+    if(pairs.length<4) return null;
+    /* least squares for x = a*gx + b*gy + c and y = d*gx + e*gy + f */
+    var S=[[0,0,0],[0,0,0],[0,0,0]], bx=[0,0,0], by=[0,0,0];
+    pairs.forEach(function(p){ var v=[p[0][0],p[0][1],1]; for(var i=0;i<3;i++){ for(var j=0;j<3;j++) S[i][j]+=v[i]*v[j]; bx[i]+=v[i]*p[1][0]; by[i]+=v[i]*p[1][1]; } });
+    var sx=solve3(S,bx), sy=solve3(S,by); if(!sx||!sy) return null;
+    return [sx[0],sx[1],sx[2],sy[0],sy[1],sy[2]];
+  }
+  function solve3(A,b){
+    var m=A.map(function(r,i){return r.concat([b[i]]);});
+    for(var c=0;c<3;c++){ var p=c; for(var r=c+1;r<3;r++) if(Math.abs(m[r][c])>Math.abs(m[p][c])) p=r;
+      if(Math.abs(m[p][c])<1e-9) return null; var t=m[c]; m[c]=m[p]; m[p]=t;
+      for(r=0;r<3;r++){ if(r===c) continue; var f=m[r][c]/m[c][c]; for(var k=c;k<4;k++) m[r][k]-=f*m[c][k]; } }
+    return [m[0][3]/m[0][0], m[1][3]/m[1][1], m[2][3]/m[2][2]];
+  }
+  /* image position of a grid point */
+  function project(det, gx, gy){ var M=det.M; return [M[0]*gx+M[1]*gy+M[2], M[3]*gx+M[4]*gy+M[5]]; }
+  return {detect:detect, project:project, GRID:GRID};
+})();
+
 </script>
 <script>
 (function(){
@@ -481,7 +597,12 @@ var STR = {
    ['Left face (L)','One more quarter turn in the same direction.'],
    ['Up face (U)','Turn on until the front faces the camera again, then tip the top toward the camera (the front goes down).'],
    ['Down face (D)','Tip it back, then on the other way so the bottom faces the camera (the front goes up).'] ],
-  captured:function(n){ return n+' captured.'; }, allCaptured:'All 6 faces done. Colors regrouped.',
+  captured:function(n){ return n+' captured.'; },
+  modeAuto:'Automatic', modeGrid:'Grid',
+  stSearching:'Looking for the cube… Hold one face toward the camera.', stHold:function(p){return 'Face found. Hold still… '+p+'%';}, stCaptured:'Captured. Turn the cube to the next face.',
+  stPhotoFound:'Face found. Tap the picture or press “Capture face”.', stNotFound:'The cube face was not found here. Try another angle or switch to Grid.',
+  notFound:'No cube face found. Switch to Grid mode if it keeps happening.',
+  autoHint:'Automatic mode finds the face by itself: hold it roughly upright, no grid needed. It captures on its own once the picture is steady, and you can also tap the picture. Grid mode is the manual fallback.', allCaptured:'All 6 faces done. Colors regrouped.',
   exampleBanner:'This is an example scramble. Scan your own cube on the Scan tab, or paint the stickers here by hand.',
   fixTitle:'Fix colors and find faults',
   fixHint:'Pick a color, then tap a wrong sticker. Every color appears on exactly 8 stickers (6 faces × 8, the middle is a hole). If a piece fell out, mark its place empty with <b>?</b>.',
@@ -495,7 +616,8 @@ var STR = {
   stPieces:'Some piece cannot exist (for example two opposite colors on one piece, or the same piece twice). Check the colors.',
   stMissing:'A piece is missing from the cube. Below you can see which one and how to put it back.',
   corner:'corner', edge:'edge',
-  doubtNote:function(n){return n+(n===1?' sticker is':' stickers are')+' uncertain (dashed outline). Please check them against the cube.';},
+  doubtNote:function(n){return n+(n===1?' sticker is':' stickers are')+' uncertain (dashed outline), for example because of glare. Please check them against the cube.';},
+  glareNote:'Glare on the stickers marked with a white ring. Tilt the cube or move away from the light a little before capturing.',
   slot:function(adjs,type){ return 'the '+adjs+' '+type; },
   missFound:function(type){return 'Missing '+type+' found';},
   missText:function(slot,dots,names){return 'The place of '+slot+' is empty. From the other pieces, this piece belongs there: '+dots+' <b>'+names+'</b>.';},
@@ -514,7 +636,7 @@ var STR = {
   solverLoading:'Loading solver…', solverReady:'Solver ready', solverFail:'Solver did not load (no internet?)', solverWait:'Loading solver… will start after',
   noSolution:'No solution yet. Start one with “Find solution” on the Check tab.',
   orient:function(a,b,c){return 'Hold the cube as you scanned it: <b>front</b> toward you, <b>top</b> up. Check: the front top right corner is <b>'+a+'</b> in front, <b>'+b+'</b> on top and <b>'+c+'</b> on the right.';},
-  dragHint:'Drag to rotate the view', resetView:'Reset view', speed:'Speed', noGL:'The 3D view did not load.',
+  dragHint:'Drag with one finger to turn the cube', resetView:'Reset view', speed:'Speed', noGL:'The 3D view did not load.',
   ccw:'counterclockwise', half:'half turn (180°)', cw:'clockwise',
   moveTitle:function(f,dir){return f+' face, '+dir;}, anyDir:'Either direction is fine.', lookFrom:function(v){return 'As if you were looking at the cube '+v+'.';},
   stepOf:function(i,n){return 'Step '+i+' of '+n;}, alreadySolved:'The cube is already solved.', doneTitle:'Done, the cube is solved!', total:function(n){return n+' moves in total.';},
@@ -538,7 +660,12 @@ var STR = {
    ['Bal oldal (L)','Még egy negyed fordulat ugyanabba az irányba.'],
    ['Felső oldal (U)','Forgasd tovább, amíg az elülső oldal újra a kamera felé néz. Ezután billentsd a kockát úgy, hogy a teteje forduljon a kamera felé (az elülső oldal lefelé megy).'],
    ['Alsó oldal (D)','Billentsd vissza, majd tovább a másik irányba, hogy az alja nézzen a kamerába (az elülső oldal felfelé megy).'] ],
-  captured:function(n){ return n+' rögzítve.'; }, allCaptured:'Mind a 6 oldal kész, a színeket újra csoportosítottam.',
+  captured:function(n){ return n+' rögzítve.'; },
+  modeAuto:'Automatikus', modeGrid:'Rács',
+  stSearching:'Keresem a kockát… Fordítsd az egyik oldalát a kamera felé.', stHold:function(p){return 'Megvan az oldal. Tartsd mozdulatlanul… '+p+'%';}, stCaptured:'Rögzítve. Fordítsd a kockát a következő oldalra.',
+  stPhotoFound:'Megvan az oldal. Koppints a képre, vagy nyomd meg az „Oldal rögzítése” gombot.', stNotFound:'Itt nem találom a kocka oldalát. Próbáld más szögből, vagy válts Rács módra.',
+  notFound:'Nem találtam a kocka oldalát. Ha többször előfordul, válts Rács módra.',
+  autoHint:'Automatikus módban a program magától megtalálja az oldalt: nagyjából egyenesen tartsd, rácsba igazítani nem kell. Ha a kép stabil, magától rögzít, de a képre koppintva is rögzíthetsz. A Rács mód a kézi tartalék.', allCaptured:'Mind a 6 oldal kész, a színeket újra csoportosítottam.',
   exampleBanner:'Ez egy példa keverés. A saját kockádat a Beolvasás fülön olvashatod be, vagy itt kézzel is kiszínezheted.',
   fixTitle:'Színek javítása és hibakereső',
   fixHint:'Válassz színt, majd koppints a rossz matricára. Minden színből pontosan 8 matrica van (6 oldal × 8, mert a közép üres). Ha egy darab kiesett, a helyét jelöld üresnek a <b>?</b> gombbal.',
@@ -552,7 +679,8 @@ var STR = {
   stPieces:'Van olyan darab, ami nem létezhet (például két ellentétes szín egy darabon, vagy egy darab kétszer). Ellenőrizd a színeket.',
   stMissing:'Egy darab hiányzik a kockából. Lent megmutatom, melyik az, és hogyan kell visszarakni.',
   corner:'sarok', edge:'él',
-  doubtNote:function(n){return n+' matrica színe bizonytalan (szaggatott keret). Ezeket nézd meg a kockán.';},
+  doubtNote:function(n){return n+' matrica színe bizonytalan (szaggatott keret), például csillogás miatt. Ezeket nézd meg a kockán.';},
+  glareNote:'A fehér gyűrűvel jelölt matricákon csillogás van. Rögzítés előtt billentsd meg kicsit a kockát, vagy fordulj el a fénytől.',
   slot:function(adjs,type){ return az(adjs+' '+type); },
   missFound:function(type){return 'Hiányzó '+type+' megtalálva';},
   missText:function(slot,dots,names){return cap(slot)+' helye üres. A többi darab alapján oda ez a darab illik: '+dots+' <b>'+names+'</b>.';},
@@ -571,7 +699,7 @@ var STR = {
   solverLoading:'Megoldó betöltése…', solverReady:'Megoldó kész', solverFail:'A megoldó nem töltődött be (nincs internet?)', solverWait:'Megoldó betöltése… utána indul',
   noSolution:'Még nincs megoldás. Az Ellenőrzés fülön indítsd a „Megoldás keresése” gombbal.',
   orient:function(a,b,c){return 'Tartsd a kockát úgy, ahogy beolvastad: az <b>elülső oldal</b> feléd, a <b>teteje</b> felül. Ellenőrzés: az elöl jobb felső sarok elöl <b>'+a+'</b>, felül <b>'+b+'</b>, jobbra <b>'+c+'</b>.';},
-  dragHint:'Húzással forgathatod a nézetet', resetView:'Alapnézet', speed:'Sebesség', noGL:'A 3D nézet nem töltődött be.',
+  dragHint:'Egy ujjal húzva forgathatod a kockát', resetView:'Alapnézet', speed:'Sebesség', noGL:'A 3D nézet nem töltődött be.',
   ccw:'órával szemben', half:'fél fordulat (180°)', cw:'órairányba',
   moveTitle:function(f,dir){return f+' oldal, '+dir;}, anyDir:'Mindegy, merre forgatod.', lookFrom:function(v){return 'Úgy nézve, mintha '+v+' látnád a kockát.';},
   stepOf:function(i,n){return i+'. lépés / '+n;}, alreadySolved:'A kocka már ki van rakva.', doneTitle:'Kész, a kocka kirakva!', total:function(n){return n+' lépés összesen.';},
@@ -658,11 +786,11 @@ function classifyAll(){
   if(!idx.length) return;
   var cent=REF_LAB.slice(), seed={};
   idx.forEach(function(i){ seed[i]=prelim(raw[i]); });
-  cent=cent.map(function(old,c){ var m=[0,0,0],n=0; idx.forEach(function(i){ if(seed[i]===c){m[0]+=labs[i][0];m[1]+=labs[i][1];m[2]+=labs[i][2];n++;} }); return n?[m[0]/n,m[1]/n,m[2]/n]:old; });
+  cent=cent.map(function(old,c){ var m=[0,0,0],n=0; idx.forEach(function(i){ if(seed[i]===c&&!raw[i].glare){m[0]+=labs[i][0];m[1]+=labs[i][1];m[2]+=labs[i][2];n++;} }); return n?[m[0]/n,m[1]/n,m[2]/n]:old; });
   for(var it=0;it<5;it++){
     var left=[8,8,8,8,8,8], assigned={};
     for(var j=0;j<54;j++) if(manual[j]&&colors[j]!=null){ left[colors[j]]--; assigned[j]=colors[j]; }
-    var info=idx.map(function(i){ var ds=cent.map(function(c){return d2(labs[i],c);}), s=ds.slice().sort(function(a,b){return a-b;}); return {i:i, ds:ds, margin:s[1]-s[0]}; });
+    var info=idx.map(function(i){ var ds=cent.map(function(c){return d2(labs[i],c);}), s=ds.slice().sort(function(a,b){return a-b;}); return {i:i, ds:ds, margin: raw[i].glare? -1 : s[1]-s[0]}; });
     info.sort(function(a,b){ return b.margin-a.margin; });
     info.forEach(function(o){
       var forbid={}; (PIECE_OF[o.i]||[]).forEach(function(n){ if(n!==o.i && assigned[n]!=null){ forbid[assigned[n]]=1; forbid[opp(assigned[n])]=1; } });
@@ -672,10 +800,10 @@ function classifyAll(){
       if(best<0){ for(c=0;c<6;c++) if(o.ds[c]<bd){bd=o.ds[c];best=c;} }
       assigned[o.i]=best; colors[o.i]=best; left[best]--;
     });
-    cent=cent.map(function(old,c){ var m=[0,0,0],n=0; idx.forEach(function(i){ if(colors[i]===c){m[0]+=labs[i][0];m[1]+=labs[i][1];m[2]+=labs[i][2];n++;} }); return n?[m[0]/n,m[1]/n,m[2]/n]:old; });
+    cent=cent.map(function(old,c){ var m=[0,0,0],n=0; idx.forEach(function(i){ if(colors[i]===c&&!raw[i].glare){m[0]+=labs[i][0];m[1]+=labs[i][1];m[2]+=labs[i][2];n++;} }); return n?[m[0]/n,m[1]/n,m[2]/n]:old; });
   }  repairPieces(idx, labs, cent);
   doubt={}; idx.forEach(function(i){ var c=colors[i], ds=cent.map(function(x){return d2(labs[i],x);}), other=1e18;
-    for(var k=0;k<6;k++) if(k!==c) other=Math.min(other,ds[k]); if(ds[c]>0.45*other) doubt[i]=1; });
+    for(var k=0;k<6;k++) if(k!==c) other=Math.min(other,ds[k]); if(ds[c]>0.45*other || raw[i].glare) doubt[i]=1; });
 }
 var PIECES = VC.CORNER_FACELET.concat(VC.EDGE_FACELET);
 /* number of impossible pieces: same or opposite colors on one piece, or the same piece twice */
@@ -725,7 +853,7 @@ function camFail(){ camBlocked=true; $('camBtn').classList.remove('primary'); $(
 function stopCam(){ if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; } video=null; }
 function loadPhoto(file){
   if(!file) return; var url=URL.createObjectURL(file), img=new Image();
-  img.onload=function(){ stopCam(); photo=img; mode='photo'; setSource(img.naturalWidth,img.naturalHeight); $('stageEmpty').hidden=true; $('grabBtn').disabled=false; draw(); };
+  img.onload=function(){ stopCam(); photo=img; mode='photo'; setSource(img.naturalWidth,img.naturalHeight); $('stageEmpty').hidden=true; $('grabBtn').disabled=false; draw(); autoTick(); };
   img.src=url;
 }
 ['photoIn','photoIn2','galleryIn'].forEach(function(id){ $(id).onchange=function(e){ loadPhoto(e.target.files[0]); e.target.value=''; }; });
@@ -736,23 +864,46 @@ function gbox(){ var side=guide.s*Math.min(cv.width,cv.height); return {x:guide.
    so corner samples sit pulled in toward the face center; edge samples sit slightly outward, away from the hole. */
 function samplePoint(r,c,g){ var cell=g.side/3, cx=g.x+c*cell+cell/2, cy=g.y+r*cell+cell/2, mx=g.x+g.side/2, my=g.y+g.side/2;
   var corner=(r!==1&&c!==1), k= corner? 0.20 : -0.06;
-  return {x:cx+(mx-cx)/cell*k*cell*(corner?1:1)*(1), y:cy+(my-cy)/cell*k*cell, pw:cell*(corner?0.30:0.36)}; }
+  return {x:cx+(mx-cx)*k, y:cy+(my-cy)*k, pw:cell*(corner?0.34:0.42)}; }
+var scanMode='auto'; try{ var smv=localStorage.getItem('lk-mode'); if(smv==='grid') scanMode='grid'; }catch(e){}
+var det=null, small=document.createElement('canvas'), sctx=small.getContext('2d',{willReadFrequently:true});
+function detectNow(){ var W=240, H=Math.max(1,Math.round(cv.height*W/cv.width)); small.width=W; small.height=H; sctx.drawImage(cv,0,0,W,H);
+  var d=FaceTracker.detect(sctx.getImageData(0,0,W,H).data,W,H); if(d) d.k=cv.width/W; return d; }
+function autoPoint(g){ var k=g.corner?0.8:1.03, p=FaceTracker.project(det,g.gx*k,g.gy*k); return {x:p[0]*det.k, y:p[1]*det.k, pw:det.pitch*det.k*(g.corner?0.3:0.36)}; }
+function patchColor(p){ var pw=Math.max(2,Math.round(p.pw)), x=Math.round(p.x-pw/2), y=Math.round(p.y-pw/2);
+  x=Math.max(0,Math.min(cv.width-pw,x)); y=Math.max(0,Math.min(cv.height-pw,y)); return robustColor(ctx.getImageData(x,y,pw,pw).data); }
 function sampleCells(){
+  if(scanMode==='auto'){ if(!det) return null; var o=[null,null,null,null,null,null,null,null,null];
+    FaceTracker.GRID.forEach(function(g){ o[g.cell]=patchColor(autoPoint(g)); }); return o; }
   var g=gbox(), out=[];
   for(var r=0;r<3;r++) for(var c=0;c<3;c++){
     if(r===1&&c===1){ out.push(null); continue; }
     var p=samplePoint(r,c,g), pw=Math.max(2,Math.round(p.pw)), x=Math.round(p.x-pw/2), y=Math.round(p.y-pw/2);
     x=Math.max(0,Math.min(cv.width-pw,x)); y=Math.max(0,Math.min(cv.height-pw,y));
-    var d=ctx.getImageData(x,y,pw,pw).data, R=0,G=0,B=0,n=0;
-    for(var k=0;k<d.length;k+=4){ R+=d[k];G+=d[k+1];B+=d[k+2];n++; }
-    out.push([R/n,G/n,B/n]);
+    out.push(robustColor(ctx.getImageData(x,y,pw,pw).data));
   }
   return out;
+}
+/* Glare-resistant patch color: drop dark border pixels and whitish specular highlights,
+   keep the more saturated half (glare washes color out), then take the per-channel median.
+   A white sticker is all "highlight", so the highlight rule only applies when enough colored pixels remain. */
+function robustColor(d){
+  var px=[], n=d.length/4;
+  for(var k=0;k<d.length;k+=4){ var r=d[k],g=d[k+1],b=d[k+2], mx=Math.max(r,g,b), mn=Math.min(r,g,b), v=mx/255, sat=mx?(mx-mn)/mx:0;
+    if(v>0.15) px.push([r,g,b,sat,v]); }
+  if(!px.length){ var z=[0,0,0]; z.glare=0; return z; }
+  var spec=px.filter(function(q){ return q[3]<0.3&&q[4]>0.75; }).length/px.length;
+  var keep= spec<0.75 ? px.filter(function(q){ return !(q[3]<0.3&&q[4]>0.75); }) : px;
+  if(keep.length<4) keep=px;
+  keep.sort(function(a,b){ return b[3]-a[3]; }); keep=keep.slice(0,Math.max(1,Math.ceil(keep.length*0.5)));
+  var med=function(c){ var a=keep.map(function(q){return q[c];}).sort(function(x,y){return x-y;}); return a[a.length>>1]; };
+  var out=[med(0),med(1),med(2)]; out.glare= (spec>0.25&&spec<0.75)?spec:0; return out;
 }
 function drawFrame(){ if(mode==='live'&&video){ ctx.drawImage(video,0,0,cv.width,cv.height); return true; } if(mode==='photo'&&photo){ ctx.drawImage(photo,0,0,cv.width,cv.height); return true; } return false; }
 function draw(){
   if(!drawFrame()) return;
-  var samp=sampleCells(), g=gbox(), cell=g.side/3, lw=Math.max(2,cv.width/300);
+  if(scanMode==='auto') return drawAuto();
+  var samp=sampleCells(), g=gbox(), cell=g.side/3, lw=Math.max(2,cv.width/300), glareN=0;
   ctx.save(); ctx.lineWidth=lw; ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.shadowColor='rgba(0,0,0,.6)'; ctx.shadowBlur=4;
   for(var i=0;i<=3;i++){ ctx.beginPath(); ctx.moveTo(g.x+i*cell,g.y); ctx.lineTo(g.x+i*cell,g.y+g.side); ctx.stroke(); ctx.beginPath(); ctx.moveTo(g.x,g.y+i*cell); ctx.lineTo(g.x+g.side,g.y+i*cell); ctx.stroke(); }
   ctx.setLineDash([lw*3,lw*3]); ctx.strokeStyle='rgba(255,255,255,.6)'; ctx.beginPath(); ctx.arc(g.x+g.side/2,g.y+g.side/2,g.side/2,0,7); ctx.stroke();
@@ -760,23 +911,56 @@ function draw(){
   ctx.shadowBlur=0;
   samp.forEach(function(s,k){ if(!s) return; var r=Math.floor(k/3), c=k%3, p=samplePoint(r,c,g), pc=prelim(s), hw=p.pw/2;
     ctx.lineWidth=lw; ctx.strokeStyle= pc==null?'#fff':'#000'; ctx.fillStyle= pc==null?'rgba(0,0,0,.5)':COLORS[pc].hex;
-    ctx.strokeRect(p.x-hw,p.y-hw,p.pw,p.pw); ctx.beginPath(); ctx.arc(p.x,p.y,cell*0.08,0,7); ctx.fill(); ctx.stroke(); });
+    ctx.strokeRect(p.x-hw,p.y-hw,p.pw,p.pw); ctx.beginPath(); ctx.arc(p.x,p.y,cell*0.08,0,7); ctx.fill(); ctx.stroke();
+    if(s.glare){ glareN++; ctx.save(); ctx.strokeStyle='#fff'; ctx.setLineDash([lw*2,lw*2]); ctx.beginPath(); ctx.arc(p.x,p.y,cell*0.2,0,7); ctx.stroke(); ctx.restore(); } });
+  $('glareNote').hidden=!glareN;
   ctx.restore();
 }
+var lastSamp=null;
+function drawAuto(){
+  det=detectNow(); var samp=lastSamp=sampleCells(), lw=Math.max(2,cv.width/300), glareN=0;
+  if(samp){
+    ctx.save(); ctx.lineWidth=lw*1.5; ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.shadowColor='rgba(0,0,0,.6)'; ctx.shadowBlur=4; ctx.beginPath();
+    [[-1.5,-1.5],[1.5,-1.5],[1.5,1.5],[-1.5,1.5]].forEach(function(q,i){ var p=FaceTracker.project(det,q[0],q[1]); i?ctx.lineTo(p[0]*det.k,p[1]*det.k):ctx.moveTo(p[0]*det.k,p[1]*det.k); }); ctx.closePath(); ctx.stroke(); ctx.shadowBlur=0;
+    FaceTracker.GRID.forEach(function(g){ var p=autoPoint(g), s=samp[g.cell], pc=prelim(s), hw=p.pw/2, r=det.pitch*det.k*0.11;
+      ctx.lineWidth=lw; ctx.strokeStyle= pc==null?'#fff':'#000'; ctx.fillStyle= pc==null?'rgba(0,0,0,.5)':COLORS[pc].hex;
+      ctx.strokeRect(p.x-hw,p.y-hw,p.pw,p.pw); ctx.beginPath(); ctx.arc(p.x,p.y,r,0,7); ctx.fill(); ctx.stroke();
+      if(s.glare){ glareN++; ctx.save(); ctx.strokeStyle='#fff'; ctx.setLineDash([lw*2,lw*2]); ctx.beginPath(); ctx.arc(p.x,p.y,r*2.2,0,7); ctx.stroke(); ctx.restore(); } });
+    ctx.restore();
+  }
+  $('glareNote').hidden=!glareN;
+}
+/* live auto mode: capture by itself once the same colors are seen for a moment, and only for a new face */
+var stableN=0, lastSig='', capturedSig='', STABLE_NEED=7;
+function setStatus(t){ var el=$('scanStatus'); el.hidden=!t; el.textContent=t||''; }
+function autoTick(){
+  if(scanMode!=='auto'){ setStatus(''); return; }
+  if(mode==='photo'){ setStatus(lastSamp?T('stPhotoFound'):T('stNotFound')); return; }
+  if(!lastSamp){ stableN=0; lastSig=''; setStatus(T('stSearching')); return; }
+  var sig=lastSamp.map(function(s){ return s?prelim(s):'x'; }).join('');
+  if(sig.indexOf('null')>=0){ stableN=0; setStatus(T('stSearching')); return; }
+  if(sig===capturedSig){ setStatus(T('stCaptured')); stableN=0; return; }
+  stableN = sig===lastSig ? stableN+1 : 0; lastSig=sig;
+  setStatus(T('stHold', Math.min(100,Math.round(stableN/STABLE_NEED*100))));
+  if(stableN>=STABLE_NEED){ stableN=0; capturedSig=sig; grab(); setStatus(T('stCaptured')); }
+}
 var lastT=0;
-function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>60){ lastT=t||0; draw(); } requestAnimationFrame(loop); }
+function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>80){ lastT=t||0; draw(); autoTick(); } requestAnimationFrame(loop); }
 /* drag moves the grid; a short tap captures the face */
 (function(){ var drag=null;
   cv.addEventListener('pointerdown',function(e){ if(!mode) return; var b=cv.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,cx:guide.cx,cy:guide.cy,w:b.width,h:b.height,t:performance.now(),moved:0}; cv.setPointerCapture(e.pointerId); });
   cv.addEventListener('pointermove',function(e){ if(!drag) return; var dx=e.clientX-drag.x, dy=e.clientY-drag.y; drag.moved=Math.max(drag.moved,Math.abs(dx)+Math.abs(dy));
-    if(drag.moved<8) return;
+    if(drag.moved<8 || scanMode==='auto') return;
     guide.cx=Math.min(1,Math.max(0,drag.cx+dx/drag.w)); guide.cy=Math.min(1,Math.max(0,drag.cy+dy/drag.h)); if(mode==='photo') draw(); });
   cv.addEventListener('pointerup',function(){ if(drag && drag.moved<8 && performance.now()-drag.t<600) grab(); drag=null; });
   cv.addEventListener('pointercancel',function(){ drag=null; });
 })();
 function grab(){
   if(!mode || !drawFrame()) return;
+  if(scanMode==='auto') det=detectNow();
   var samp=sampleCells(), f=SCAN_FACES[scanIdx];
+  if(!samp){ draw(); toast(T('notFound')); return; }
+  if(scanMode==='auto') capturedSig=samp.map(function(s){ return s?prelim(s):'x'; }).join('');
   if(isExample){ colors.fill(null); raw.fill(null); manual.fill(false); isExample=false; }
   samp.forEach(function(s,k){ if(!s) return; var i=f*9+k; raw[i]=s; manual[i]=false; });
   scanned[scanIdx]=true; classifyAll(); draw();
@@ -951,7 +1135,7 @@ function onSolverReady(){ if(wantSolve){ wantSolve=false; setPill(); runSolve();
 $('solveBtn').onclick=function(){ runSolve(); };
 
 /* ---------- 3D ---------- */
-var three=$('three'), renderer, scene, camera, root, cubies=[], animating=false;
+var viewAnim=null, three=$('three'), renderer, scene, camera, root, cubies=[], animating=false;
 function init3d(){
   if(typeof THREE==='undefined') return false;
   renderer=new THREE.WebGLRenderer({antialias:true,alpha:true}); renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
@@ -959,13 +1143,21 @@ function init3d(){
   scene=new THREE.Scene(); camera=new THREE.PerspectiveCamera(32,1,0.1,100); camera.position.set(5.2,4.4,7.4); camera.lookAt(0,0,0);
   scene.add(new THREE.AmbientLight(0xffffff,0.75)); var dl=new THREE.DirectionalLight(0xffffff,0.55); dl.position.set(4,8,6); scene.add(dl);
   root=new THREE.Group(); scene.add(root);
-  var drag=null;
-  three.addEventListener('pointerdown',function(e){ if(e.target.closest('button')) return; drag={x:e.clientX,y:e.clientY,rx:root.rotation.x,ry:root.rotation.y}; three.setPointerCapture(e.pointerId); });
-  three.addEventListener('pointermove',function(e){ if(!drag) return; root.rotation.y=drag.ry+(e.clientX-drag.x)*0.01; root.rotation.x=Math.max(-1.3,Math.min(1.3,drag.rx+(e.clientY-drag.y)*0.01)); });
+  /* one-finger drag turns the cube about the screen's own axes, so it always follows the finger */
+  var drag=null, camRight=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion), camUp=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+  function turn(axis,ang){ root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,ang)); }
+  three.addEventListener('pointerdown',function(e){ if(e.target.closest('button')) return; viewAnim=null; drag={x:e.clientX,y:e.clientY}; three.setPointerCapture(e.pointerId); e.preventDefault(); });
+  three.addEventListener('pointermove',function(e){ if(!drag) return; var k=2.6/Math.max(200,three.clientWidth);
+    turn(camUp,(e.clientX-drag.x)*k); turn(camRight,(e.clientY-drag.y)*k); drag.x=e.clientX; drag.y=e.clientY; });
   three.addEventListener('pointerup',function(){drag=null;}); three.addEventListener('pointercancel',function(){drag=null;});
-  $('resetView').onclick=function(){ root.rotation.set(0,0,0); };
+  function animateView(target){ viewAnim={from:root.quaternion.clone(), to:target, t0:performance.now()}; }
+  $('resetView').onclick=function(){ animateView(new THREE.Quaternion()); };
+  document.querySelectorAll('[data-rot]').forEach(function(b){ b.onclick=function(){ var d=b.dataset.rot, ax= (d==='left'||d==='right')?camUp:camRight, sg=(d==='left'||d==='up')?-1:1;
+    var q=root.quaternion.clone().premultiply(new THREE.Quaternion().setFromAxisAngle(ax, sg*Math.PI/2)); animateView(q); }; });
   window.addEventListener('resize',resize3d);
-  (function tick(){ requestAnimationFrame(tick); if(!$('view-solve').hidden) renderer.render(scene,camera); })();
+  (function tick(){ requestAnimationFrame(tick);
+    if(viewAnim){ var p=Math.min(1,(performance.now()-viewAnim.t0)/350), e=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2; root.quaternion.copy(viewAnim.from).slerp(viewAnim.to,e); if(p>=1) viewAnim=null; }
+    if(!$('view-solve').hidden) renderer.render(scene,camera); })();
   return true;
 }
 function resize3d(){ if(!renderer) return; var w=three.clientWidth, h=three.clientHeight; if(!w||!h) return; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }
@@ -1006,7 +1198,7 @@ function explain(m){ var f=m[0], s=m.slice(1), dir= s==="'"?T('ccw'):(s==='2'?T(
 function startPlayer(){
   pos=0; playing=false; startPlayerText();
   if(!renderer && !init3d()){ $('three').textContent=T('noGL'); }
-  resize3d(); if(renderer){ root.rotation.set(0,0,0); buildCube(solution.base); }
+  resize3d(); if(renderer){ root.quaternion.identity(); buildCube(solution.base); }
   renderMoves(); updateUI();
 }
 function startPlayerText(){ var b=solution.base; $('orient').innerHTML=T('orient',cname(b[20]),cname(b[8]),cname(b[9])); }
@@ -1034,6 +1226,10 @@ $('bStart').onclick=function(){ jump(0); };
 $('bEnd').onclick=function(){ if(solution) jump(solution.moves.length); };
 $('bPlay').onclick=function(){ if(!solution) return; if(pos>=solution.moves.length) jump(0); playing=!playing; updateUI(); play(); };
 
+function setMode(m){ scanMode=m; try{ localStorage.setItem('lk-mode',m); }catch(e){}
+  document.querySelectorAll('.modebtn').forEach(function(b){ b.setAttribute('aria-checked', b.dataset.mode===m); });
+  $('sizerRow').hidden= m==='auto'; $('autoHint').hidden= m!=='auto'; $('gridHint').hidden= m==='auto'; stableN=0; draw(); autoTick(); }
+document.querySelectorAll('.modebtn').forEach(function(b){ b.onclick=function(){ setMode(b.dataset.mode); }; });
 /* ---------- settings: scheme & language ---------- */
 function setScheme(name){
   scheme=name; COLORS=SCHEMES[name]; computeRefs(); stickerMats=null;
@@ -1052,10 +1248,10 @@ document.querySelectorAll('.scheme').forEach(function(b){ b.onclick=function(){ 
 document.querySelectorAll('.langbtn').forEach(function(b){ b.onclick=function(){ if(b.dataset.lang!==lang) setLang(b.dataset.lang); }; });
 
 /* ---------- boot ---------- */
-applyStatic(); setPill();
+applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet();
 setTimeout(initSolver, 300);
-window.__vc={ guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, get colors(){return colors;} };
+window.__vc={ guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); }, get colors(){return colors;}, get scanned(){return scanned;} };
 })();
 </script>
 
