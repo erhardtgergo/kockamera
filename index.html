@@ -764,6 +764,106 @@ var PZ = (function(){
 })();
 
 
+/* 4x4x4 solver: corners first (2x2 search), then edge wings and centers with 3-cycle commutators.
+   The commutators are found when first needed: [inner slice, outer setup] for wings, [slice-conjugated
+   face turn, slice] for centers, each also conjugated by every single move. */
+var S444=(function(){
+  var LIB=null;
+  function kinds(P){ return P.st.map(function(s){ var o=s.cubie.filter(function(v){ return Math.abs(Math.abs(v)-1.5)<1e-9; }).length; return o===3?'C':o===2?'W':'X'; }); }
+  function build(P){
+    var N=P.n, K=kinds(P), inv=PZ.invert, id=[]; for(var i=0;i<N;i++) id.push(i);
+    var outer=[], inner=[]; ['U','D','R','L','F','B'].forEach(function(f){ [f,f+"'",f+'2'].forEach(function(m){ outer.push(m); inner.push(m.toLowerCase()); }); });
+    var MP={}; outer.concat(inner).forEach(function(m){ MP[m]=P.moves[m].perm; });
+    function ap(s,seq){ for(var k=0;k<seq.length;k++){ var p=MP[seq[k]], n=new Array(N); for(var i=0;i<N;i++) n[i]=s[p[i]]; s=n; } return s; }
+    function seqs(ms,L){ var out=[[]], all=[]; for(var l=1;l<=L;l++){ var nx=[]; out.forEach(function(s){ ms.forEach(function(m){ if(s.length&&s[s.length-1][0]===m[0]) return; nx.push(s.concat([m])); }); }); out=nx; all=all.concat(nx); } return all; }
+    var WB=[], CB=[], B3=seqs(outer,3);
+    inner.forEach(function(a){ B3.forEach(function(b){ var s=[a].concat(b,inv([a]),inv(b)), p=ap(id,s), ok=true, w=0;
+      for(var i=0;i<N;i++) if(p[i]!==i){ if(K[i]==='C'){ ok=false; break; } if(K[i]==='W') w++; }
+      if(ok&&w===6) WB.push(s); }); });
+    outer.concat(inner).forEach(function(a){ inner.forEach(function(b){ outer.forEach(function(c){ var A=[b,c].concat(inv([b])), s=A.concat([a],inv(A),inv([a])), p=ap(id,s), mv=0, ok=true;
+      for(var i=0;i<N;i++) if(p[i]!==i){ mv++; if(K[i]!=='X') ok=false; }
+      if(ok&&mv===3) CB.push(s); }); }); });
+    function lib(B,k){ var m=new Map(), setups=[[]].concat(outer.concat(inner).map(function(x){ return [x]; }));
+      B.forEach(function(b){ setups.forEach(function(S){ var s=S.concat(b,inv(S)), p=ap(id,s), mv=[], key=[];
+        for(var i=0;i<N;i++) if(p[i]!==i){ mv.push([i,p[i]]); if(K[i]===k) key.push(i+':'+p[i]); }
+        key=key.join(','); var o=m.get(key); if(!o||o.seq.length>s.length) m.set(key,{seq:s, mv:mv, key:key}); }); });
+      return Array.from(m.values()).filter(function(e){ return e.mv.some(function(x){ return K[x[0]]===k; }); }); }
+    /* close each library under conjugation by single moves, so every 3-cycle is in it */
+    function close(L,k){ var have=new Map(); L.forEach(function(e){ have.set(e.key,e); }); var front=L.slice(), mv1=outer.concat(inner);
+      var invP={}; mv1.forEach(function(m){ invP[m]=MP[inv([m])[0]]; });
+      while(front.length){ var nx=[];
+        front.forEach(function(e){ var full=id.slice(); e.mv.forEach(function(x){ full[x[0]]=x[1]; });
+          mv1.forEach(function(m){ var pm=MP[m], pi=invP[m], q=new Array(N);
+            /* apply m, then e, then m': new[i] = old[pm[full[pi[i]]]] */
+            for(var i=0;i<N;i++) q[i]=pm[full[pi[i]]];
+            var mvq=[], key=[]; for(i=0;i<N;i++) if(q[i]!==i){ mvq.push([i,q[i]]); if(K[i]===k) key.push(i+':'+q[i]); }
+            key=key.join(','); if(have.has(key)) return;
+            var ne={seq:[m].concat(e.seq,inv([m])), mv:mvq, key:key}; have.set(key,ne); nx.push(ne); }); });
+        front=nx; }
+      return Array.from(have.values()); }
+    var W=close(lib(WB,'W'),'W'), C=close(lib(CB,'X'),'X');
+    return {K:K, W:W, C:C};
+  }
+  /* repeatedly apply the 3-cycle that puts the most pieces of kind k in place (a wing counts only
+     when both its stickers are right) */
+  function greedy(lib, K, k, s, t, out, mate){
+    function ok(st,i){ return st[i]===t[i] && (mate[i]==null || st[mate[i]]===t[mate[i]]); }
+    for(var guard=0; guard<80; guard++){
+      var bad=0; for(var i=0;i<s.length;i++) if(K[i]===k && s[i]!==t[i]) bad++;
+      if(!bad) return s;
+      var best=null, bd=0;
+      for(var e=0;e<lib.length;e++){ var mv=lib[e].mv, d=0, n={};
+        for(var j=0;j<mv.length;j++) n[mv[j][0]]=s[mv[j][1]];
+        var get=function(i){ return i in n? n[i] : s[i]; };
+        for(j=0;j<mv.length;j++){ var a=mv[j][0]; if(K[a]!==k) continue; var m=mate[a];
+          if(m!=null && m<a && (m in n)) continue;   /* count each wing once */
+          var now= get(a)===t[a] && (m==null || get(m)===t[m]), was= ok(s,a);
+          d+= now-was; }
+        if(d>bd || (d===bd && d>0 && lib[e].seq.length<best.seq.length)){ bd=d; best=lib[e]; } }
+      if(!best){ if(api.dbg) console.log('stuck',k,bad); return null; }
+      var ns=s.slice(); best.mv.forEach(function(x){ ns[x[0]]=s[x[1]]; }); s=ns; out.push.apply(out, best.seq);
+    }
+    return null;
+  }
+  /* wings cannot flip in place, so a wing's colors tell which wing it is: order each wing's two
+     stickers by handedness and find the solved wing with the same ordered colors */
+  function wingParity(P, K, s, t){
+    var wings=P.pieces.filter(function(pc){ return pc.length===2; }).map(function(pc){
+      var a=P.st[pc[0]], b=P.st[pc[1]]; return PZ.dot(a.c, PZ.cross(a.n,b.n))>0 ? [pc[0],pc[1]] : [pc[1],pc[0]]; });
+    var home={}; wings.forEach(function(w,i){ home[t[w[0]]+','+t[w[1]]]=i; });
+    var sig=wings.map(function(w){ return home[s[w[0]]+','+s[w[1]]]; });
+    if(sig.some(function(x){ return x===undefined; }) || new Set(sig).size!==wings.length) return -1;
+    var seen=[], par=0; for(var i=0;i<sig.length;i++){ if(seen[i]) continue; var j=i, len=0; while(!seen[j]){ seen[j]=1; j=sig[j]; len++; } par+= len-1; }
+    return par&1;
+  }
+  function simplify(seq){
+    var out=[]; var amt=function(m){ return /2$/.test(m)?2:(/'$/.test(m)?3:1); }, base=function(m){ return m.replace(/['2]$/,''); };
+    seq.forEach(function(m){ var l=out[out.length-1];
+      if(l && base(l)===base(m)){ var a=(amt(l)+amt(m))%4; out.pop(); if(a) out.push(base(m)+['','',"2","'"][a]); }
+      else out.push(m); });
+    return out.length===seq.length? out : simplify(out);
+  }
+  /* s: current colors, t: solved colors (with face colors fixed by the down-left-back corner).
+     Returns a move list, null when the pieces don't add up, false when unsolvable. */
+  function solve(P, s, t){
+    api.P=P; LIB=LIB||build(P); var K=LIB.K, out=[];
+    var ci=[]; for(var i=0;i<P.n;i++) if(K[i]==='C') ci.push(i);
+    var pos={}; ci.forEach(function(i,k){ pos[i]=k; });
+    var sub={moves:{}}; ['U',"U'",'U2','R',"R'",'R2','F',"F'",'F2'].forEach(function(m){ sub.moves[m]={perm:ci.map(function(i){ return pos[P.moves[m].perm[i]]; })}; });
+    var cm=PZ.bidi(sub, ci.map(function(i){ return s[i]; }), ci.map(function(i){ return t[i]; }), Object.keys(sub.moves), 14);
+    if(!cm){ if(api.dbg) console.log('corner fail'); return false; }
+    s=PZ.apply(P,s,cm); out=out.concat(cm);
+    var par=wingParity(P,K,s,t); if(par<0) return null;
+    if(par){ s=PZ.apply(P,s,['r']); out.push('r'); }
+    var mate={}; P.pieces.forEach(function(pc){ if(pc.length===2){ mate[pc[0]]=pc[1]; mate[pc[1]]=pc[0]; } });
+    s=greedy(LIB.W,K,'W',s,t,out,mate); if(!s){ if(api.dbg) console.log('wing stuck'); return false; }
+    s=greedy(LIB.C,K,'X',s,t,out,{}); if(!s){ if(api.dbg) console.log('center stuck'); return false; }
+    return simplify(out);
+  }
+  var api={solve:solve, simplify:simplify}; return api;
+})();
+
+
 </script>
 <script>
 (function(){
@@ -776,8 +876,8 @@ var FACES_T = {
   hu:{name:{U:'Felső',R:'Jobb',F:'Elülső',D:'Alsó',L:'Bal',B:'Hátsó'}, adj:{U:'felső',D:'alsó',F:'elülső',B:'hátsó',R:'jobb',L:'bal'}, pos:{U:'felül',D:'alul',F:'elöl',B:'hátul',R:'jobbra',L:'balra'}, view:{U:'felülről',D:'alulról',F:'szemből',B:'hátulról',L:'balról',R:'jobbról'}}
 };
 var STR = {
- en:{ title:'Camera Cube Solver', subtitle:'Scan your twisty puzzle with the camera and solve it step by step: Void Cube, 3×3, 2×2, 3×3×1 and Pyraminx.',
-  typeLbl:'Puzzle', types:{void:'Void Cube', c333:'3×3', c222:'2×2', floppy:'3×3×1', pyra:'Pyraminx'},
+ en:{ title:'Camera Cube Solver', subtitle:'Scan your twisty puzzle with the camera and solve it step by step: Void Cube, 3×3, 2×2, 4×4, 3×3×1 and Pyraminx.',
+  typeLbl:'Puzzle', types:{void:'Void Cube', c333:'3×3', c222:'2×2', c444:'4×4', floppy:'3×3×1', pyra:'Pyraminx'},
   schemeLbl:'Cube colors', schemeClassic:'Classic', schemeGold:'Gold–pink',
   tabScan:'Scan', tabCheck:'Check', tabSolve:'Solve',
   emptyText:'Start the camera or take a photo of the current face. The cube face should fill the grid.',
@@ -851,14 +951,15 @@ var STR = {
   orientPyra:function(a){ return 'Hold the pyramid as you scanned it: the <b>front face</b> toward you, the same corner up. Check: the top tip is <b>'+a+'</b> on the front.'; },
   legendCube:'<code>R</code><span>turn that face clockwise, as if you were looking straight at it</span><code>R\'</code><span>the same face, counterclockwise</span><code>R2</code><span>the same face, half turn</span><code>U D F B L R</code><span>up, down, front, back, left, right</span>',
   legendPyra:'<code>U</code><span>turn the top corner with its layer clockwise, looking at the corner</span><code>U\'</code><span>the same, counterclockwise</span><code>u</code><span>small letter: only the tip</span><code>U L R B</code><span>top, left, right, back corner</span>',
-  moveTitle:function(f,dir){return f+' face, '+dir;}, anyDir:'Either direction is fine.', lookFrom:function(v){return 'As if you were looking at the cube '+v+'.';},
+  moveTitle:function(f,dir){return f+' face, '+dir;}, moveSlice:function(f,dir){return 'Inner layer next to the '+f.toLowerCase()+' face, '+dir;},
+  legendSlice:'<code>r</code><span>small letter: only the inner layer next to that face, turned the same way as the face</span>', anyDir:'Either direction is fine.', lookFrom:function(v){return 'As if you were looking at the cube '+v+'.';},
   stepOf:function(i,n){return 'Step '+i+' of '+n;}, alreadySolved:'The cube is already solved.', doneTitle:'Done, the cube is solved!', total:function(n){return n+' moves in total.';},
   aStart:'To start', aPrev:'Back', aPlay:'Play', aPause:'Pause', aNext:'Next', aEnd:'To end',
   lg1:'turn that face clockwise, as if you were looking straight at it', lg2:'the same face, counterclockwise', lg3:'the same face, half turn', lg4:'up, down, front, back, left, right',
   colors:{classic:['white','yellow','red','orange','blue','green'], gold:['gold','lemon','pink','orange','dark blue','light green'], pyra:['red','green','blue','yellow']}
  },
- hu:{ title:'KocKamera', subtitle:'Logikai kirakók beolvasása kamerával, megoldás lépésről lépésre: lyukas kocka, 3×3, 2×2, 3×3×1 és piramis.',
-  typeLbl:'Kirakó', types:{void:'Lyukas kocka', c333:'3×3', c222:'2×2', floppy:'3×3×1', pyra:'Piramis'},
+ hu:{ title:'KocKamera', subtitle:'Logikai kirakók beolvasása kamerával, megoldás lépésről lépésre: lyukas kocka, 3×3, 2×2, 4×4, 3×3×1 és piramis.',
+  typeLbl:'Kirakó', types:{void:'Lyukas kocka', c333:'3×3', c222:'2×2', c444:'4×4', floppy:'3×3×1', pyra:'Piramis'},
   schemeLbl:'A kocka színei', schemeClassic:'Hagyományos', schemeGold:'Arany–rózsaszín',
   tabScan:'Beolvasás', tabCheck:'Ellenőrzés', tabSolve:'Megoldás',
   emptyText:'Indítsd el a kamerát, vagy fényképezd le az aktuális oldalt. A kocka oldala töltse ki a rácsot.',
@@ -932,7 +1033,8 @@ var STR = {
   orientPyra:function(a){ return 'Tartsd a piramist úgy, ahogy beolvastad: az <b>elülső lap</b> feléd, ugyanaz a csúcs felül. Ellenőrzés: a felső csúcs hegye elöl <b>'+a+'</b>.'; },
   legendCube:'<code>R</code><span>a jelölt oldalt órairányba fordítod, úgy nézve, mintha szemből látnád azt az oldalt</span><code>R\'</code><span>ugyanaz az oldal, órával szemben</span><code>R2</code><span>ugyanaz az oldal, fél fordulat</span><code>U D F B L R</code><span>felső, alsó, elülső, hátsó, bal, jobb</span>',
   legendPyra:'<code>U</code><span>a felső csúcsot a rétegével együtt órairányba fordítod, a csúcsra nézve</span><code>U\'</code><span>ugyanaz, órával szemben</span><code>u</code><span>kisbetű: csak a csúcs hegye</span><code>U L R B</code><span>felső, bal, jobb, hátsó csúcs</span>',
-  moveTitle:function(f,dir){return f+' oldal, '+dir;}, anyDir:'Mindegy, merre forgatod.', lookFrom:function(v){return 'Úgy nézve, mintha '+v+' látnád a kockát.';},
+  moveTitle:function(f,dir){return f+' oldal, '+dir;}, moveSlice:function(f,dir){return 'A '+f.toLowerCase()+' oldal melletti belső sor, '+dir;},
+  legendSlice:'<code>r</code><span>kisbetű: csak az oldal melletti belső sor, ugyanarra, mint az oldal</span>', anyDir:'Mindegy, merre forgatod.', lookFrom:function(v){return 'Úgy nézve, mintha '+v+' látnád a kockát.';},
   stepOf:function(i,n){return i+'. lépés / '+n;}, alreadySolved:'A kocka már ki van rakva.', doneTitle:'Kész, a kocka kirakva!', total:function(n){return n+' lépés összesen.';},
   aStart:'Elejére', aPrev:'Vissza', aPlay:'Lejátszás', aPause:'Szünet', aNext:'Következő', aEnd:'Végére',
   lg1:'a jelölt oldalt órairányba fordítod, úgy nézve, mintha szemből látnád azt az oldalt', lg2:'ugyanaz az oldal, órával szemben', lg3:'ugyanaz az oldal, fél fordulat', lg4:'felső, alsó, elülső, hátsó, bal, jobb',
@@ -960,12 +1062,14 @@ var PT = {
   c333:   { make:function(){ return PZ.cuboid('c333',[3,3,3]); }, palette:'cube', solver:'vc', scan:CUBE_SCAN, turns:CUBE_TURNS, steps:'scan' },
   c222:   { make:function(){ return PZ.cuboid('c222',[2,2,2]); }, palette:'cube', solver:'bidi', scan:CUBE_SCAN, turns:CUBE_TURNS, steps:'scan',
             moves:['U',"U'",'U2','R',"R'",'R2','F',"F'",'F2'], depth:14 },
+  c444:   { make:function(){ return PZ.cuboid('c444',[4,4,4]); }, palette:'cube', solver:'444', scan:CUBE_SCAN, turns:CUBE_TURNS, steps:'scan',
+            exMoves:['U',"U'",'U2','R',"R'",'R2','F',"F'",'F2','D',"D'",'D2','L',"L'",'L2','B',"B'",'B2','u',"u'",'r',"r'",'f',"f'",'d','l','b'] },
   floppy: { make:function(){ return PZ.cuboid('floppy',[3,1,3]); }, palette:'cube', solver:'bidi', scan:CUBE_SCAN, turns:CUBE_TURNS, steps:'scanFloppy',
             moves:['R2','L2','F2','B2'], depth:16 },
   pyra:   { make:function(){ return PZ.pyraminx(); }, palette:'pyra', solver:'pyra', scan:[0,1,2,3], turns:[null,[['L',1]],[['L',1]],[['L',1],['U',1]]], steps:'scanPyra',
             moves:['U',"U'",'L',"L'",'R',"R'",'B',"B'"], depth:14 }
 };
-var TYPE_ORDER=['void','c333','c222','floppy','pyra'];
+var TYPE_ORDER=['void','c333','c222','c444','floppy','pyra'];
 var ptype='void'; try{ var tv=localStorage.getItem('lk-type'); if(PT[tv]) ptype=tv; }catch(e){}
 var P, T_, NS, HOLE, SCAN, FCELLS;   /* current puzzle, its type, sticker count, hole stickers, scan order, cells per face */
 
@@ -1542,6 +1646,13 @@ function genericSolve(c){
   var pre=[], start=c.slice();
   if(T_.solver==='pyra'){ var al=alignTips(start); start=al.c; pre=al.moves; }
   var tg=targets(start), sol=null;
+  if(T_.solver==='444'){
+    /* no fixed centers: the down-left-back corner never moves, so it fixes the face colors */
+    var dlb=P.pieces.filter(function(pc){ return pc.length===3 && pc.every(function(i){ var q=P.st[i].cubie; return q[0]<0&&q[1]<0&&q[2]<0; }); })[0];
+    tg=tg.filter(function(t){ return dlb.every(function(i){ return t[i]===start[i]; }); });
+    var r4= tg.length? S444.solve(P,start,tg[0]) : null;   /* moves, false (unsolvable) or null (pieces don't fit) */
+    solveCache[key]= r4; return r4;
+  }
   for(var k=0;k<tg.length && !sol;k++){ var r=PZ.bidi(P,start,tg[k],T_.moves,T_.depth); if(r) sol=pre.concat(r); }
   solveCache[key]= tg.length? (sol||false) : null;
   return solveCache[key];
@@ -1561,7 +1672,7 @@ $('exampleBtn').onclick=function(){ loadExample(); renderNet(); renderSteps(); }
 function randomMoves(names,n){ var out=[], last=''; while(out.length<n){ var m=names[Math.floor(Math.random()*names.length)]; if(m[0]===last) continue; last=m[0]; out.push(m); } return out; }
 function loadExample(){ doubt={};
   var map= P.kind==='pyraminx' ? [0,1,2,3] : [0,2,5,1,3,4]; // cubes: U white, R red, F green, D yellow, L orange, B blue
-  var names= T_.moves || ['U',"U'",'U2','R',"R'",'R2','F',"F'",'F2','D',"D'",'D2','L',"L'",'L2','B',"B'",'B2'];
+  var names= T_.moves || T_.exMoves || ['U',"U'",'U2','R',"R'",'R2','F',"F'",'F2','D',"D'",'D2','L',"L'",'L2','B',"B'",'B2'];
   var seq=randomMoves(names, P.kind==='pyraminx'?14:24);
   if(P.kind==='pyraminx') seq=seq.concat(randomMoves(['u',"u'",'l',"l'",'r',"r'",'b',"b'"],3));
   var st=PZ.apply(P,P.solved,seq);
@@ -1692,6 +1803,7 @@ function speed(){ return 1350-$('speed').value; }
 var VERT={en:{U:'top',L:'left',R:'right',B:'back'}, hu:{U:'felső',L:'bal',R:'jobb',B:'hátsó'}};
 function explain(m){ var f=m[0], s=m.slice(1), dir= s==="'"?T('ccw'):(s==='2'?T('half'):T('cw'));
   if(P.kind==='pyraminx'){ var tip=f===f.toLowerCase(); return '<strong>'+T(tip?'pyraTip':'pyraLayer',VERT[lang][f.toUpperCase()],dir)+'</strong>'+T('pyraLook'); }
+  if(f!==f.toUpperCase()) return '<strong>'+T('moveSlice',FT().name[f.toUpperCase()],dir)+'</strong>'+T('lookFrom',FT().view[f.toUpperCase()]);
   return '<strong>'+T('moveTitle',FT().name[f],dir)+'</strong>'+(s==='2'?T('anyDir'):T('lookFrom',FT().view[f])); }
 function startPlayer(){
   pos=0; playing=false; startPlayerText();
@@ -1703,7 +1815,7 @@ function startPlayerText(){ var b=solution.base;
   if(P.kind==='pyraminx'){ var tipF=FCELLS[0][0]; $('orient').innerHTML=T('orientPyra',cname(b[tipF])); return; }
   var h=P.dims.map(function(d){ return (d-1)/2; }), want=function(fi){ return P.st.findIndex(function(s){ return s.face===fi && s.cubie[0]===h[0]&&s.cubie[1]===h[1]&&s.cubie[2]===h[2]; }); };
   $('orient').innerHTML=T('orient',cname(b[want(2)]),cname(b[want(0)]),cname(b[want(1)])); }
-function renderLegend(){ var l=$('legend'); if(!l) return; l.innerHTML= P.kind==='pyraminx' ? T('legendPyra') : T('legendCube'); }
+function renderLegend(){ var l=$('legend'); if(!l) return; l.innerHTML= P.kind==='pyraminx' ? T('legendPyra') : T('legendCube')+(ptype==='c444'?T('legendSlice'):''); }
 function renderMoves(){
   var el=$('moves'); el.innerHTML='';
   solution.moves.forEach(function(m,i){ var b=document.createElement('button'); b.textContent=m; b.onclick=function(){ jump(i+1); }; el.appendChild(b); });
