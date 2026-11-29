@@ -49,6 +49,8 @@ h2{font-family:var(--f-display);font-size:1.15rem;margin:0}
 .modebtn{font:600 .85rem var(--f-body);border:0;background:var(--surface);color:var(--muted);padding:8px 14px;cursor:pointer}
 .modebtn[aria-checked="true"]{background:var(--accent);color:var(--accent-ink)}
 .scanstatus{margin:0;font-size:.9rem;font-weight:600;color:var(--ink)}
+.guess{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--accent);font-size:.92rem;font-weight:600}
+.guess[hidden]{display:none}
 .viewbtns{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
 .viewbtns .btn{min-height:40px;min-width:40px;padding:4px 8px;font-size:1.1rem;opacity:.92}
 .pill{font-size:.78rem;padding:4px 10px;border-radius:999px;background:var(--surface-2);color:var(--muted);white-space:nowrap}
@@ -195,6 +197,7 @@ button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px soli
         </div>
       </div>
       <p class="scanstatus" id="scanStatus" hidden></p>
+      <div class="guess" id="typeGuess" role="status" hidden><span id="typeGuessText"></span><span class="row"><button class="btn primary" id="typeGuessYes"></button><button class="btn" id="typeGuessNo" data-t="keepType"></button></span></div>
       <div class="sizer" id="sizerRow"><label for="guideSize" data-t="gridSize"></label><input type="range" id="guideSize" min="20" max="98" value="62"></div>
       <div class="row">
         <button class="btn primary" id="grabBtn" disabled data-t="grab"></button>
@@ -504,21 +507,22 @@ var FaceTracker = (function(){
       if(gx>G||gy>G) dark[i]=1; }
     var comps=[], stack=new Int32Array(N);
     for(i=0;i<N;i++){ if(dark[i]||lab[i]>=0) continue;
-      var id=comps.length, sp=0, area=0, sx=0, sy=0, x0=W, y0=H, x1=0, y1=0;
+      var id=comps.length, sp=0, area=0, sx=0, sy=0, x0=W, y0=H, x1=0, y1=0, sr=0, sg=0, sb=0;
       stack[sp++]=i; lab[i]=id;
-      while(sp){ var p=stack[--sp], x=p%W, y=(p/W)|0; area++; sx+=x; sy+=y;
+      while(sp){ var p=stack[--sp], x=p%W, y=(p/W)|0; area++; sx+=x; sy+=y; sr+=data[p*4]; sg+=data[p*4+1]; sb+=data[p*4+2];
         if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
         if(x>0&&!dark[p-1]&&lab[p-1]<0){lab[p-1]=id;stack[sp++]=p-1;}
         if(x<W-1&&!dark[p+1]&&lab[p+1]<0){lab[p+1]=id;stack[sp++]=p+1;}
         if(y>0&&!dark[p-W]&&lab[p-W]<0){lab[p-W]=id;stack[sp++]=p-W;}
         if(y<H-1&&!dark[p+W]&&lab[p+W]<0){lab[p+W]=id;stack[sp++]=p+W;} }
-      comps.push({id:id, area:area, cx:sx/area, cy:sy/area, x0:x0,y0:y0,x1:x1,y1:y1});
+      var mr=sr/area, mg=sg/area, mb=sb/area, mxc=Math.max(mr,mg,mb), mnc=Math.min(mr,mg,mb);
+      comps.push({id:id, area:area, cx:sx/area, cy:sy/area, x0:x0,y0:y0,x1:x1,y1:y1, val:mxc/255, sat:mxc?(mxc-mnc)/mxc:0});
     }
     var minA=N*0.0012, maxA=N*0.12, out=[];
     var DBG=(typeof window!=='undefined'&&window.__detdbg)?(window.__detdbg=[]):null;
     comps.forEach(function(c){
       if(c.area<minA||c.area>maxA) return;
-      if(DBG){ var bw0=c.x1-c.x0+1, bh0=c.y1-c.y0+1; c.fill=c.area/(bw0*bh0); DBG.push(c); }
+      c.fill=c.area/((c.x1-c.x0+1)*(c.y1-c.y0+1)); if(DBG) DBG.push(c);
       var bw=c.x1-c.x0+1, bh=c.y1-c.y0+1; if(c.area/(bw*bh)<0.35) return; if(bw>3*bh||bh>3*bw) return;
       if(c.x0<1||c.y0<1||c.x1>W-2||c.y1>H-2) return;
       var ring=0, rd=0;
@@ -528,6 +532,7 @@ var FaceTracker = (function(){
         if(!near) continue; ring++; if(dark[q]) rd++; }
       c.ringr=ring?rd/ring:0; if(ring && rd/ring>0.5) out.push(c);
     });
+    out.dark=dark; out.lab=lab; out.W=W; out.H=H;
     return out;
   }
 
@@ -536,7 +541,12 @@ var FaceTracker = (function(){
     grid=grid||GRID; opt=opt||{hole:true};
     var NEIGH=NEIGH_CACHE.get(grid); if(!NEIGH){ NEIGH=neighbours(grid); NEIGH_CACHE.set(grid,NEIGH); }
     var need= grid.length<=4 ? grid.length : Math.min(5, Math.ceil(grid.length*0.6));
-    var cand=blobs(data,W,H); if(cand.length<Math.min(need,4)) return null;
+    var cand=opt.cand||blobs(data,W,H); if(cand.length<Math.min(need,4)) return null;
+    var best=fit(cand,grid,opt,NEIGH);
+    if(!best || best.count<need) return null;
+    best.W=W; best.H=H; best.blobs=cand; return best;
+  }
+  function fit(cand, grid, opt, NEIGH){
     var best=null, n=cand.length;
     for(var a=0;a<n;a++) for(var b=0;b<n;b++){ if(a===b) continue;
       var A=cand[a], B=cand[b], dAB=Math.hypot(B.cx-A.cx,B.cy-A.cy);
@@ -552,11 +562,61 @@ var FaceTracker = (function(){
         var h=score(M, cand, Math.hypot(sr,si), grid, opt); if(h && (!best || h.score>best.score)) best=h;
       }
     }
-    if(!best || best.count<need) return null;
+    if(!best) return null;
     /* refine to an affine map with all matched blobs */
     for(var it=0;it<2;it++){ var M2=affineFit(best.pairs); if(!M2) break;
       var h2=score(M2, cand, Math.sqrt(Math.abs(M2[0]*M2[4]-M2[1]*M2[3])), grid, opt); if(h2 && h2.count>=best.count) best=h2; else break; }
-    best.W=W; best.H=H; best.blobs=cand; return best;
+    return best;
+  }
+  /* Which puzzle is this? Fit the first face of every candidate to the same blobs. A good fit
+     explains its blobs and leaves no sticker-sized blob unexplained inside the face; the share of
+     the face that was found breaks ties (a 2x2 fits inside a 3x3, a 3x1 strip inside both).
+     Pyraminx stickers are triangles: they fill about half of their bounding box, squares much more. */
+  /* much darker than the stickers, or greyish: not a sticker */
+  function dull(c,ref){ return c.val<ref*0.6 || (c.sat<0.35 && c.val<0.8); }
+  function classify(data, W, H, kinds){
+    var cand=blobs(data,W,H); if(cand.length<3) return null;
+    var out=kinds.map(function(k){
+      var NEIGH=NEIGH_CACHE.get(k.grid); if(!NEIGH){ NEIGH=neighbours(k.grid); NEIGH_CACHE.set(k.grid,NEIGH); }
+      var b=fit(cand,k.grid,{hole:k.hole},NEIGH); if(!b) return {key:k.key, metric:-99};
+      var M=b.M, det=M[0]*M[4]-M[1]*M[3]; if(Math.abs(det)<1e-6) return {key:k.key, metric:-99};
+      var used={}; b.pairs.forEach(function(p){ used[p[3]]=1; });
+      var am=b.pairs.reduce(function(s,p){ return s+cand[p[3]].area; },0)/b.pairs.length;
+      var vref=b.pairs.map(function(p){ return cand[p[3]].val; }).sort(function(x,y){ return y-x; })[Math.min(2,b.pairs.length-1)];
+      var xs=k.grid.map(function(g){ return g.gx; }), ys=k.grid.map(function(g){ return g.gy; });
+      var x0=Math.min.apply(null,xs)-0.75, x1=Math.max.apply(null,xs)+0.75, y0=Math.min.apply(null,ys)-0.75, y1=Math.max.apply(null,ys)+0.75, extra=0;
+      cand.forEach(function(c,i){ if(used[i] || c.area<am*0.4 || c.area>am*2.5) return;
+        var dx=c.cx-M[2], dy=c.cy-M[5], gx=( M[4]*dx-M[1]*dy)/det, gy=(-M[3]*dx+M[0]*dy)/det;
+        /* through the hole of a void cube you see whatever is behind it */
+        if(k.hole && Math.hypot(gx,gy)<0.5 && (c.area<am*0.8 || dull(c,vref))) return;
+        if(gx>x0&&gx<x1&&gy>y0&&gy<y1) extra++; });
+      var fill=b.pairs.reduce(function(s,p){ return s+cand[p[3]].fill; },0)/b.pairs.length;
+      /* real neighbours on a face have dark plastic between them; blobs of the background do not */
+      var byCell={}, linked={}; b.pairs.forEach(function(p){ var c=cand[p[3]], g=k.grid.filter(function(q){ return q.cell===p[2]; })[0];
+        /* a grey, dull patch in the middle of a 3x3 face is more likely the view through a void cube's hole */
+        if(k.grid.length===9 && g && Math.abs(g.gx)<0.01 && Math.abs(g.gy)<0.01 && dull(c,vref)) return; byCell[p[2]]=c; });
+      var med=b.pairs.map(function(p){ return cand[p[3]].area; }).sort(function(x,y){ return x-y; })[b.pairs.length>>1];
+      NEIGH.forEach(function(pr){ var A=byCell[pr[0].cell], B=byCell[pr[1].cell]; if(!A||!B) return;
+        if(A.area<med*0.55||A.area>med*1.8||B.area<med*0.55||B.area>med*1.8) return;
+        /* stickers nearly fill the pitch: the gap between neighbours is narrow */
+        var dist=Math.hypot(A.cx-B.cx,A.cy-B.cy), gap=1-(Math.sqrt(A.area)+Math.sqrt(B.area))/2/dist; if(gap>0.42) return;
+        /* walk from one sticker to the other: only the two stickers and dark plastic on the way */
+        var steps=Math.max(4,Math.round(dist)), dk=0, other=0;
+        for(var q=0;q<=steps;q++){ var x=Math.round(A.cx+(B.cx-A.cx)*q/steps), y=Math.round(A.cy+(B.cy-A.cy)*q/steps), idx=y*cand.W+x, l=cand.lab[idx];
+          if(l===A.id||l===B.id) continue; if(cand.dark[idx]) dk++; else other++; }
+        var n=steps+1;
+        if(dk>0 && other<=n*0.12){ linked[pr[0].cell]=1; linked[pr[1].cell]=1; } });
+      var good=Object.keys(linked).length, miss=0;
+      /* a cell with no sticker should at least be dark (plastic, glare aside); background there means the grid is too big */
+      k.grid.forEach(function(g){ if(linked[g.cell]) return; var p=blobPos(g), x=Math.round(M[0]*p[0]+M[1]*p[1]+M[2]), y=Math.round(M[3]*p[0]+M[4]*p[1]+M[5]);
+        if(x<1||y<1||x>=cand.W-1||y>=cand.H-1){ miss++; return; }
+        var dk=0; for(var dx=-1;dx<=1;dx++) for(var dy=-1;dy<=1;dy++) if(cand.dark[(y+dy)*cand.W+x+dx]) dk++;
+        if(dk<5 && !byCell[g.cell]) miss++; });
+      var m=good-extra*1.5-(b.count-good)*0.5-miss; if(k.tri? fill>0.66 : fill<0.55) m-=3;
+      return {key:k.key, M:M, pairs:b.pairs, linked:linked, metric:m, share:good/k.grid.length, miss:miss, count:b.count, good:good, extra:extra, fill:fill};
+    });
+    out.sort(function(a,b){ return (b.metric-a.metric) || ((b.share||0)-(a.share||0)); });
+    return out;
   }
   function score(M, cand, pitch, grid, opt){
     if(pitch<4) return null;
@@ -590,7 +650,7 @@ var FaceTracker = (function(){
   }
   /* image position of a grid point */
   function project(det, gx, gy){ var M=det.M; return [M[0]*gx+M[1]*gy+M[2], M[3]*gx+M[4]*gy+M[5]]; }
-  return {detect:detect, project:project, GRID:GRID, blobs:blobs};
+  return {detect:detect, project:project, GRID:GRID, blobs:blobs, classify:classify};
 })();
 
 /* ===== Puzzle engine: geometry, moves and search for every supported puzzle =====
@@ -907,6 +967,7 @@ var STR = {
   dupFace:function(n){ return 'Already captured: '+n+'. Turn to a new face.'; },
   inferred:function(n){ return n+' worked out from the other 5 faces, no need to scan it.'; },
   modeAuto:'Automatic', modeGrid:'Grid',
+  looksLike:function(n){return 'This looks like a different puzzle: '+n+'.';}, switchTo:function(n){return 'Switch to '+n;}, keepType:'No, keep it',
   stSearching:'Looking for the cube… Hold one face toward the camera.', stHold:function(p){return 'Face found. Hold still… '+p+'%';}, stCaptured:'Captured. Turn the cube to the next face.',
   stPhotoFound:'Face found. Tap the picture or press “Capture face”.', stNotFound:'The cube face was not found here. Try another angle or switch to Grid.',
   notFound:'No cube face found. Switch to Grid mode if it keeps happening.',
@@ -989,6 +1050,7 @@ var STR = {
   dupFace:function(n){ return 'Ez már megvan: '+n+'. Fordíts egy új oldalra.'; },
   inferred:function(n){ return n+' kiszámolva a másik 5 oldalból, nem kell beolvasni.'; },
   modeAuto:'Automatikus', modeGrid:'Rács',
+  looksLike:function(n){return 'Úgy látom, ez egy másik kirakó: '+n+'.';}, switchTo:function(n){return 'Váltás: '+n;}, keepType:'Nem, maradjon',
   stSearching:'Keresem a kockát… Fordítsd az egyik oldalát a kamera felé.', stHold:function(p){return 'Megvan az oldal. Tartsd mozdulatlanul… '+p+'%';}, stCaptured:'Rögzítve. Fordítsd a kockát a következő oldalra.',
   stPhotoFound:'Megvan az oldal. Koppints a képre, vagy nyomd meg az „Oldal rögzítése” gombot.', stNotFound:'Itt nem találom a kocka oldalát. Próbáld más szögből, vagy válts Rács módra.',
   notFound:'Nem találtam a kocka oldalát. Ha többször előfordul, válts Rács módra.',
@@ -1243,19 +1305,44 @@ $('guideSize').oninput=function(e){ guide.s=e.target.value/100; draw(); };
 
 /* Per face: sticker positions in units of the sticker pitch (for the tracker), and the extent of the face (for the grid). */
 var GRIDS={};
-function buildGrids(){
-  GRIDS={};
-  P.faces.forEach(function(f,fi){
-    var cells=f.cells, pts=cells.map(function(i){ return P.st[i].uv; }), pitch=1e9;
-    pts.forEach(function(a,x){ pts.forEach(function(b,y){ if(x<y) pitch=Math.min(pitch, Math.hypot(a[0]-b[0],a[1]-b[1])); }); });
-    var xs=[], ys=[]; cells.forEach(function(i){ P.st[i].poly2.forEach(function(q){ xs.push(q[0]); ys.push(q[1]); }); });
-    var ext={x0:Math.min.apply(null,xs), x1:Math.max.apply(null,xs), y0:Math.min.apply(null,ys), y1:Math.max.apply(null,ys)};
-    var grid=[]; cells.forEach(function(i,k){ if(isHole(i)) return; var u=P.st[i].uv;
-      var corner= T_.hole && Math.abs(u[0])>0.5 && Math.abs(u[1])>0.5;
-      grid.push({cell:k, gx:u[0]/pitch, gy:u[1]/pitch, corner:corner}); });
-    GRIDS[fi]={grid:grid, pitch:pitch, ext:ext};
-  });
+/* sticker centers of one face in units of the sticker pitch, as the tracker wants them */
+function faceGrid(Pz, fi, hole){
+  var cells=Pz.faces[fi].cells, pts=cells.map(function(i){ return Pz.st[i].uv; }), pitch=1e9;
+  pts.forEach(function(a,x){ pts.forEach(function(b,y){ if(x<y) pitch=Math.min(pitch, Math.hypot(a[0]-b[0],a[1]-b[1])); }); });
+  var xs=[], ys=[]; cells.forEach(function(i){ Pz.st[i].poly2.forEach(function(q){ xs.push(q[0]); ys.push(q[1]); }); });
+  var ext={x0:Math.min.apply(null,xs), x1:Math.max.apply(null,xs), y0:Math.min.apply(null,ys), y1:Math.max.apply(null,ys)};
+  var mid= hole && cells.length===9 ? cells[4] : -1, grid=[];
+  cells.forEach(function(i,k){ if(i===mid) return; var u=Pz.st[i].uv;
+    var corner= hole && Math.abs(u[0])>0.5 && Math.abs(u[1])>0.5;
+    grid.push({cell:k, gx:u[0]/pitch, gy:u[1]/pitch, corner:corner}); });
+  return {grid:grid, pitch:pitch, ext:ext};
 }
+function buildGrids(){ GRIDS={}; P.faces.forEach(function(f,fi){ GRIDS[fi]=faceGrid(P,fi,T_.hole); }); }
+/* ---------- which puzzle is in front of the camera ---------- */
+var KINDS=null, guess={key:null, n:0, runs:0, shown:null, dismissed:{}}, lastGuessT=0;
+function kinds(){ if(KINDS) return KINDS;
+  KINDS=TYPE_ORDER.map(function(k){ var t=PT[k], Pz=t.P||(t.P=t.make());
+    return {key:k, grid:faceGrid(Pz,t.scan[0],t.hole).grid, hole:!!t.hole, tri:Pz.kind==='pyraminx'}; });
+  return KINDS; }
+function guessTick(t){
+  if(scanMode!=='auto' || mode!=='live' || scanned.some(Boolean)){ showGuess(null); return; }
+  if(t-lastGuessT<500) return; lastGuessT=t;
+  /* the raw camera frame: the stage canvas already carries the overlay */
+  var W=200, H=Math.max(1,Math.round(cv.height*W/cv.width)); small.width=W; small.height=H; sctx.drawImage(video,0,0,W,H);
+  var r=FaceTracker.classify(sctx.getImageData(0,0,W,H).data,W,H,kinds()); guess.runs++;
+  var top= r && r[0].metric>=3 ? r[0] : null;
+  /* the current type must be clearly worse, and the same answer three times in a row */
+  var cur= r && r.filter(function(x){ return x.key===ptype; })[0];
+  if(top && cur && top.key!==ptype && cur.metric>=top.metric-0.5 && (cur.share||0)>=top.share-0.01) top=null;
+  /* the chosen puzzle fits completely, with nothing left over on the face: keep it */
+  if(top && cur && top.key!==ptype && (cur.share||0)>0.99 && cur.extra===0 && cur.good>=top.good) top=null;
+  var k= top ? top.key : null;
+  if(k===guess.key) guess.n++; else { guess.key=k; guess.n=1; }
+  if(guess.n>=3) showGuess(k && k!==ptype && !guess.dismissed[k] ? k : null);
+  else if(guess.shown && guess.key!==guess.shown && guess.n>=2) showGuess(null);
+}
+function showGuess(k){ guess.shown=k; var el=$('typeGuess'); if(!el) return; el.hidden=!k; if(!k) return;
+  $('typeGuessText').textContent=T('looksLike', STR[lang].types[k]); $('typeGuessYes').textContent=T('switchTo', STR[lang].types[k]); }
 function curFace(){ return SCAN[scanIdx]; }
 /* the grid box: the face's extent fitted into a square guide */
 function gbox(){ var G=GRIDS[curFace()], e=G.ext, w=e.x1-e.x0, h=e.y1-e.y0, side=guide.s*Math.min(cv.width,cv.height), k=side/Math.max(w,h);
@@ -1372,10 +1459,11 @@ function autoTick(){
   var mv= prevLab ? labMove(L,prevLab) : 99;
   stableN = mv<24 ? stableN+1 : (mv<40 ? Math.max(0,stableN-1) : 0); prevLab=L;
   setStatus(T('stHold', Math.min(100,Math.round(stableN/STABLE_NEED*100))));
-  if(stableN>=STABLE_NEED) grab(true);
+  /* the first face waits until the puzzle type has been checked a few times */
+  if(stableN>=STABLE_NEED && !guess.shown && (scanned.some(Boolean) || guess.runs>=8 || (guess.runs>=3 && (guess.key===null || guess.key===ptype)))) grab(true);
 }
 var lastT=0;
-function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>80){ lastT=t||0; draw(); autoTick(); } requestAnimationFrame(loop); }
+function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>80){ lastT=t||0; draw(); guessTick(t||0); autoTick(); } requestAnimationFrame(loop); }
 /* drag moves the grid; a short tap captures the face */
 (function(){ var drag=null;
   cv.addEventListener('pointerdown',function(e){ if(!mode) return; var b=cv.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,cx:guide.cx,cy:guide.cy,w:b.width,h:b.height,t:performance.now(),moved:0}; cv.setPointerCapture(e.pointerId); });
@@ -1667,6 +1755,8 @@ function analyze(){
   return {status:'ok', counts:cnt, moves:s};
 }
 
+$('typeGuessYes').onclick=function(){ var k=guess.shown; if(k) setType(k); };
+$('typeGuessNo').onclick=function(){ if(guess.shown) guess.dismissed[guess.shown]=1; showGuess(null); };
 $('clearBtn').onclick=function(){ doubt={}; colors.fill(null); raw.fill(null); manual.fill(false); scanned=SCAN.map(function(){ return false; }); isExample=false; scanIdx=0; invalidateSolution(); renderNet(); renderSteps(); };
 $('exampleBtn').onclick=function(){ loadExample(); renderNet(); renderSteps(); };
 function randomMoves(names,n){ var out=[], last=''; while(out.length<n){ var m=names[Math.floor(Math.random()*names.length)]; if(m[0]===last) continue; last=m[0]; out.push(m); } return out; }
@@ -1856,7 +1946,7 @@ function renderTypes(){
   $('schemeRow').hidden= T_.palette!=='cube';
 }
 function setType(k){
-  ptype=k; try{ localStorage.setItem('lk-type',k); }catch(e){}
+  ptype=k; guess.key=null; guess.n=0; guess.runs=0; showGuess(null); try{ localStorage.setItem('lk-type',k); }catch(e){}
   setupPuzzle(); solution=null; armed=true; stableN=0; prevLab=null; capturedLab=null;
   renderTypes(); applyStatic(); setPill(); loadExample(); renderSteps(); renderNet(); draw();
   if(needsCubejs() && !solverReady && !worker && !solverFailed) initSolver();
@@ -1883,7 +1973,7 @@ setupPuzzle(); renderTypes();
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet(); renderLegend();
 setTimeout(initSolver, 300);
-window.__vc={ guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
+window.__vc={ kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
   get colors(){return colors;}, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
   setColors:function(c){ colors=c.slice(); isExample=false; renderNet(); },
   inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN[k]; scanned=SCAN.map(function(){ return true; }); scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; },
