@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lyukas Kocka Megoldó</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Layout: one-column tool, three tabs (scan / check / solve), max 980px; stage + side panel on wide screens */
+:root{
+  --bg:#eef0f4; --surface:#ffffff; --surface-2:#e4e7ee; --ink:#171a21; --muted:#5b6270; --line:#d3d8e2;
+  --accent:#2949c6; --accent-ink:#ffffff; --ok:#13804b; --warn:#b4571a; --bad:#c22a3a; --hole:#c9ced9;
+  --plastic:#14161b;
+  --f-display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;
+  --f-body:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#111318; --surface:#1a1d24; --surface-2:#252a33; --ink:#e9ecf2; --muted:#9aa2b1; --line:#2f3542;
+  --accent:#7f97ff; --accent-ink:#0e1220; --ok:#4cc38a; --warn:#f0a15e; --bad:#ff6b7a; --hole:#2b303b; --plastic:#07080a; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#111318; --surface:#1a1d24; --surface-2:#252a33; --ink:#e9ecf2; --muted:#9aa2b1; --line:#2f3542;
+  --accent:#7f97ff; --accent-ink:#0e1220; --ok:#4cc38a; --warn:#f0a15e; --bad:#ff6b7a; --hole:#2b303b; --plastic:#07080a; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 40px}
+.wrap{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-family:var(--f-display);font-weight:700;font-size:clamp(1.5rem,4vw,2.1rem);letter-spacing:-.02em;margin:0;line-height:1.1;text-wrap:balance}
+h1 small{display:block;font-family:var(--f-body);font-weight:500;font-size:.85rem;letter-spacing:0;color:var(--muted);margin-top:4px}
+h2{font-family:var(--f-display);font-size:1.15rem;margin:0}
+.pill{font-size:.78rem;padding:4px 10px;border-radius:999px;background:var(--surface-2);color:var(--muted);white-space:nowrap}
+.pill.ok{color:var(--ok)} .pill.busy{color:var(--warn)}
+nav.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--surface-2);padding:4px;border-radius:12px}
+nav.tabs button{font:600 .92rem var(--f-body);border:0;background:transparent;color:var(--muted);padding:10px 6px;border-radius:9px;cursor:pointer}
+nav.tabs button .n{font-family:var(--f-mono);font-size:.8rem;opacity:.7;margin-right:6px}
+nav.tabs button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:600 .92rem var(--f-body);padding:10px 14px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;min-height:42px;text-align:center}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.muted{color:var(--muted)}
+.view{display:grid;gap:16px;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+@media (max-width:760px){.view{grid-template-columns:minmax(0,1fr)}}
+/* stage */
+.stage{position:relative;background:var(--plastic);border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-width:100%;display:grid;place-items:center;touch-action:none}
+.stage canvas{width:100%;height:100%;object-fit:contain;display:block}
+.stage .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#cfd5e2;padding:20px;text-align:center}
+.stage .empty p{margin:0;max-width:34ch;font-size:.9rem}
+.instr{display:flex;gap:12px;align-items:flex-start}
+.facebadge{flex:none;width:44px;height:44px;border-radius:10px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font:700 1.25rem var(--f-mono)}
+.instr h3{margin:0;font-family:var(--f-display);font-size:1.05rem}
+.instr p{margin:2px 0 0;color:var(--muted);font-size:.9rem;max-width:60ch}
+.steps{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.step{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:6px 4px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--ink);font:600 .75rem var(--f-body)}
+.step[aria-current="true"]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.mini{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;width:100%;max-width:42px;aspect-ratio:1;background:var(--plastic);padding:2px;border-radius:4px}
+.mini i{border-radius:1px;background:var(--hole)}
+.mini i.c{background:transparent}
+.sizer{display:flex;align-items:center;gap:10px;font-size:.85rem;color:var(--muted)}
+.sizer input{flex:1;min-width:0}
+/* net */
+.net{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 6px;width:100%;max-width:520px;margin:0 auto}
+.face{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--plastic);padding:3px;border-radius:6px;aspect-ratio:1;position:relative}
+.face .lbl{position:absolute;inset:auto auto -2px 50%;transform:translate(-50%,100%);font:700 .66rem var(--f-mono);color:var(--muted);white-space:nowrap}
+.cell{border:0;border-radius:3px;padding:0;cursor:pointer;background:var(--hole);aspect-ratio:1;min-width:0}
+.cell.unknown{background:repeating-linear-gradient(45deg,var(--surface-2) 0 4px,var(--hole) 4px 8px)}
+.cell.center{background:transparent;cursor:default;box-shadow:inset 0 0 0 2px #2a2e37;border-radius:50%}
+.cell.manual{box-shadow:inset 0 0 0 2px rgba(0,0,0,.55)}
+.netwrap{padding-bottom:18px}
+.palette{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.swatch{border:2px solid transparent;border-radius:10px;padding:6px 2px;background:var(--surface-2);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;font:600 .72rem var(--f-body);color:var(--ink)}
+.swatch b{width:26px;height:26px;border-radius:6px;display:block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+.swatch[aria-pressed="true"]{border-color:var(--accent)}
+.swatch .cnt{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.swatch .cnt.bad{color:var(--bad)}
+.msg{border-radius:10px;padding:10px 12px;font-size:.9rem;background:var(--surface-2)}
+.msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)} .msg.warn{color:var(--warn)}
+.cell.hl{box-shadow:0 0 0 3px var(--accent),0 0 0 5px var(--surface);position:relative;z-index:1}
+.cell.erase{background:var(--surface-2)}
+.swatch .q{display:grid;place-items:center;font:700 1rem var(--f-mono);color:var(--muted);background:repeating-linear-gradient(45deg,var(--surface) 0 4px,var(--hole) 4px 8px)}
+.fixer{border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--surface)}
+.fixer h3{margin:0;font-family:var(--f-display);font-size:1rem;display:flex;align-items:center;gap:8px}
+.fixer h3::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none}
+.fixer p{margin:0;font-size:.9rem}
+.fixer .opts{display:flex;flex-direction:column;gap:6px}
+.fixer .opt{display:flex;align-items:center;gap:10px;text-align:left;justify-content:flex-start;font-weight:500;min-height:38px;padding:6px 10px}
+.fixer .opt[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.dots{display:inline-flex;gap:3px;flex:none}.dots i{width:14px;height:14px;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.3)}
+.place{background:var(--surface-2);border-radius:10px;padding:10px 12px;font-size:.92rem}
+.place b{font-weight:600}
+.linkbtn{background:none;border:0;color:var(--accent);font:500 .85rem var(--f-body);padding:0;cursor:pointer;text-align:left;text-decoration:underline}
+.banner{font-size:.85rem;border:1px dashed var(--line);border-radius:10px;padding:8px 12px;color:var(--muted)}
+/* solve */
+.three{position:relative;width:100%;aspect-ratio:1;max-height:70vh;background:radial-gradient(circle at 50% 40%,var(--surface) 0%,var(--surface-2) 100%);border-radius:14px;overflow:hidden;touch-action:none;border:1px solid var(--line)}
+.three canvas{display:block;width:100%;height:100%}
+.three .hint{position:absolute;left:10px;bottom:8px;font-size:.75rem;color:var(--muted);pointer-events:none}
+.three .reset{position:absolute;right:8px;top:8px;min-height:32px;padding:4px 10px;font-size:.8rem}
+.bigmove{display:flex;align-items:center;gap:14px}
+.bigmove .mv{font:700 2.6rem/1 var(--f-mono);min-width:3.2ch;text-align:center;padding:10px 12px;border-radius:12px;background:var(--surface-2)}
+.bigmove .exp{font-size:.92rem;color:var(--muted)}
+.bigmove .exp strong{color:var(--ink);display:block;font-size:1rem}
+.controls{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.controls .btn{padding:8px 4px;font-family:var(--f-mono)}
+.progress{height:6px;background:var(--surface-2);border-radius:99px;overflow:hidden}
+.progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.moves{display:flex;flex-wrap:wrap;gap:4px;font-family:var(--f-mono);font-size:.9rem}
+.moves button{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:3px 7px;cursor:pointer;min-width:2.6em}
+.moves button.done{color:var(--muted);background:var(--surface-2)}
+.moves button.cur{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+.orient{font-size:.88rem;color:var(--muted)}
+.orient b{color:var(--ink)}
+.legend{font-size:.82rem;color:var(--muted);display:grid;grid-template-columns:auto 1fr;gap:2px 10px}
+.legend code{font-family:var(--f-mono);color:var(--ink)}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:.9rem;z-index:20;max-width:calc(100% - 32px)}
+@media (prefers-reduced-motion:reduce){.progress i{transition:none}}
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Lyukas Kocka Megoldó<small>Void Cube: 3×3-as kocka középső elemek nélkül. Beolvasás kamerával, megoldás lépésről lépésre.</small></h1>
+    <span class="pill busy" id="solverPill">Megoldó betöltése…</span>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tab-scan" aria-selected="true" data-view="scan"><span class="n">1</span>Beolvasás</button>
+    <button role="tab" id="tab-check" aria-selected="false" data-view="check"><span class="n">2</span>Ellenőrzés</button>
+    <button role="tab" id="tab-solve" aria-selected="false" data-view="solve"><span class="n">3</span>Megoldás</button>
+  </nav>
+
+  <!-- SCAN -->
+  <section class="view" id="view-scan">
+    <div class="panel">
+      <div class="stage" id="stage">
+        <canvas id="stageCanvas" width="640" height="480"></canvas>
+        <div class="empty" id="stageEmpty">
+          <p>Indítsd el a kamerát, vagy fényképezd le az aktuális oldalt. A kocka oldala töltse ki a rácsot.</p>
+          <div class="row" style="justify-content:center">
+            <button class="btn primary" id="camBtn">Kamera indítása</button>
+            <label class="btn" id="photoBtn">Fotó készítése<input type="file" id="photoIn" accept="image/*" capture="environment"></label>
+          </div>
+        </div>
+      </div>
+      <div class="sizer"><label for="guideSize">Rács mérete</label><input type="range" id="guideSize" min="20" max="98" value="62"></div>
+      <div class="row">
+        <button class="btn primary" id="grabBtn" disabled>Oldal rögzítése</button>
+        <button class="btn" id="camBtn2">Élő kamera</button>
+        <label class="btn">Fotó<input type="file" id="photoIn2" accept="image/*" capture="environment"></label>
+        <label class="btn">Kép a galériából<input type="file" id="galleryIn" accept="image/*"></label>
+      </div>
+      <p class="muted" id="camNote" style="margin:0;font-size:.82rem" hidden></p>
+    </div>
+    <div class="panel">
+      <div class="instr">
+        <div class="facebadge" id="faceBadge">F</div>
+        <div><h3 id="instrTitle"></h3><p id="instrText"></p></div>
+      </div>
+      <div class="steps" id="steps"></div>
+      <p class="muted" style="margin:0;font-size:.85rem">A rács közepe a kocka lyuka, azt a program kihagyja. Fotónál húzd a rácsot a kocka oldalára, a csúszkával állítsd a méretét.</p>
+      <button class="btn" id="toCheck">Tovább az ellenőrzéshez</button>
+    </div>
+  </section>
+
+  <!-- CHECK -->
+  <section class="view" id="view-check" hidden>
+    <div class="panel">
+      <div class="banner" id="exampleBanner">Ez egy példa keverés. A saját kockádat a Beolvasás fülön olvashatod be, vagy itt kézzel is kiszínezheted.</div>
+      <div class="netwrap"><div class="net" id="net"></div></div>
+    </div>
+    <div class="panel">
+      <h2>Színek javítása és hibakereső</h2>
+      <p class="muted" style="margin:0;font-size:.88rem">Válassz színt, majd koppints a rossz matricára. Minden színből pontosan 8 matrica van (6 oldal × 8, mert a közép üres). Ha egy darab kiesett, a helyét jelöld üresnek a <b>?</b> gombbal.</p>
+      <div class="palette" id="palette"></div>
+      <div class="msg" id="checkMsg"></div>
+      <div class="fixer" id="fixer" hidden></div>
+      <div class="row">
+        <button class="btn primary" id="solveBtn">Megoldás keresése</button>
+        <button class="btn" id="exampleBtn">Új példa keverés</button>
+        <button class="btn" id="clearBtn">Törlés</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SOLVE -->
+  <section class="view" id="view-solve" hidden>
+    <div class="panel">
+      <div class="three" id="three"><span class="hint">Húzással forgathatod a nézetet</span><button class="btn reset" id="resetView">Alapnézet</button></div>
+    </div>
+    <div class="panel">
+      <p class="orient" id="orient"></p>
+      <div class="bigmove"><div class="mv" id="bigMove">–</div><div class="exp" id="moveExp"></div></div>
+      <div class="progress"><i id="prog"></i></div>
+      <div class="controls">
+        <button class="btn" id="bStart" aria-label="Elejére">|◀</button>
+        <button class="btn" id="bPrev" aria-label="Vissza">◀</button>
+        <button class="btn primary" id="bPlay" aria-label="Lejátszás">▶</button>
+        <button class="btn" id="bNext" aria-label="Következő">▶|</button>
+        <button class="btn" id="bEnd" aria-label="Végére">▶▶</button>
+      </div>
+      <div class="sizer"><label for="speed">Sebesség</label><input type="range" id="speed" min="150" max="1200" value="550" style="direction:rtl"></div>
+      <div class="moves" id="moves"></div>
+      <div class="legend">
+        <code>R</code><span>a jelölt oldalt órairányba fordítod, úgy nézve, mintha szemből látnád azt az oldalt</span>
+        <code>R'</code><span>ugyanaz az oldal, órával szemben</span>
+        <code>R2</code><span>ugyanaz az oldal, fél fordulat</span>
+        <code>U D F B L R</code><span>felső, alsó, elülső, hátsó, bal, jobb</span>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/cube.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/solve.js"></script>
+<script>
+/* ===== Void cube core: geometry, simulation, validation, solving ===== */
+var VC = (function () {
+  var FACES = ['U', 'R', 'F', 'D', 'L', 'B'];
+  // facelet (face index f, cell i 0..8) -> 3D position & normal (x right, y up, z toward viewer)
+  function faceletGeom(f, i) {
+    var r = Math.floor(i / 3), c = i % 3, p, n;
+    switch (FACES[f]) {
+      case 'U': p = [c - 1, 1, r - 1]; n = [0, 1, 0]; break;
+      case 'D': p = [c - 1, -1, 1 - r]; n = [0, -1, 0]; break;
+      case 'F': p = [c - 1, 1 - r, 1]; n = [0, 0, 1]; break;
+      case 'B': p = [1 - c, 1 - r, -1]; n = [0, 0, -1]; break;
+      case 'R': p = [1, 1 - r, 1 - c]; n = [1, 0, 0]; break;
+      case 'L': p = [-1, 1 - r, c - 1]; n = [-1, 0, 0]; break;
+    }
+    return { p: p, n: n };
+  }
+  function keyOf(p, n) { return p.join(',') + '|' + n.join(','); }
+  var GEOM_INDEX = {};
+  for (var f = 0; f < 6; f++) for (var i = 0; i < 9; i++) {
+    var g = faceletGeom(f, i); GEOM_INDEX[keyOf(g.p, g.n)] = f * 9 + i;
+  }
+  // move definitions: axis index, layer value (null = whole slice handled via value 0), angle sign for clockwise quarter
+  var MOVES = {
+    U: [1, 1, -1], D: [1, -1, 1], E: [1, 0, 1],
+    R: [0, 1, -1], L: [0, -1, 1], M: [0, 0, 1],
+    F: [2, 1, -1], B: [2, -1, 1], S: [2, 0, -1]
+  };
+  function parseMove(m) {
+    var base = m[0], suf = m.slice(1), q = 1;
+    if (suf === "'") q = -1; else if (suf === '2') q = 2;
+    var d = MOVES[base]; if (!d) throw new Error('bad move ' + m);
+    return { base: base, axis: d[0], layer: d[1], sign: d[2], q: q };
+  }
+  // rotate vector v by +90deg * k about axis (right-handed)
+  function rot(v, axis, k) {
+    k = ((k % 4) + 4) % 4; var x = v[0], y = v[1], z = v[2];
+    for (var t = 0; t < k; t++) {
+      if (axis === 0) { var ny = -z, nz = y; y = ny; z = nz; }
+      else if (axis === 1) { var nz2 = -x, nx = z; x = nx; z = nz2; }
+      else { var nx2 = -y, ny2 = x; x = nx2; y = ny2; }
+    }
+    return [x, y, z];
+  }
+  // apply moves to a 54-array of colors (centers may be null)
+  function applyMoves(state, moves) {
+    var s = state.slice();
+    moves.forEach(function (m) {
+      var mv = parseMove(m), k = mv.sign * (mv.q === 2 ? 2 : mv.q);
+      var ns = s.slice();
+      for (var idx = 0; idx < 54; idx++) {
+        var g = faceletGeom(Math.floor(idx / 9), idx % 9);
+        if (g.p[mv.axis] !== mv.layer) continue;
+        var np = rot(g.p, mv.axis, k), nn = rot(g.n, mv.axis, k);
+        ns[GEOM_INDEX[keyOf(np, nn)]] = s[idx];
+      }
+      s = ns;
+    });
+    return s;
+  }
+  function solvedState() { var s = []; for (var i = 0; i < 54; i++) s.push(Math.floor(i / 9)); return s; }
+  function voidify(s) { s = s.slice(); for (var f = 0; f < 6; f++) s[f * 9 + 4] = null; return s; }
+
+  // cubie tables (cubejs/Kociemba conventions)
+  var U = 0, R = 1, F = 2, D = 3, L = 4, B = 5;
+  function fi(face, n) { return face * 9 + n - 1; }
+  var CORNER_FACELET = [[fi(U, 9), fi(R, 1), fi(F, 3)], [fi(U, 7), fi(F, 1), fi(L, 3)], [fi(U, 1), fi(L, 1), fi(B, 3)], [fi(U, 3), fi(B, 1), fi(R, 3)],
+    [fi(D, 3), fi(F, 9), fi(R, 7)], [fi(D, 1), fi(L, 9), fi(F, 7)], [fi(D, 7), fi(B, 9), fi(L, 7)], [fi(D, 9), fi(R, 9), fi(B, 7)]];
+  var CORNER_COLOR = [[U, R, F], [U, F, L], [U, L, B], [U, B, R], [D, F, R], [D, L, F], [D, B, L], [D, R, B]];
+  var EDGE_FACELET = [[fi(U, 6), fi(R, 2)], [fi(U, 8), fi(F, 2)], [fi(U, 4), fi(L, 2)], [fi(U, 2), fi(B, 2)], [fi(D, 6), fi(R, 8)], [fi(D, 2), fi(F, 8)],
+    [fi(D, 4), fi(L, 8)], [fi(D, 8), fi(B, 8)], [fi(F, 6), fi(R, 4)], [fi(F, 4), fi(L, 6)], [fi(B, 6), fi(L, 4)], [fi(B, 4), fi(R, 6)]];
+  var EDGE_COLOR = [[U, R], [U, F], [U, L], [U, B], [D, R], [D, F], [D, L], [D, B], [F, R], [F, L], [B, L], [B, R]];
+
+  function parity(p) { var n = 0; for (var i = 0; i < p.length; i++) for (var j = i + 1; j < p.length; j++) if (p[i] > p[j]) n++; return n % 2; }
+
+  // faces: array of face indices for 54 facelets. Returns {ok, problems}
+  function decode(faces) {
+    var cp = [], co = [], ep = [], eo = [], prob = { missing: 0, twist: 0, flip: 0, parity: 0 };
+    for (var i = 0; i < 8; i++) {
+      var col = CORNER_FACELET[i].map(function (x) { return faces[x]; });
+      var ori = -1;
+      for (var o = 0; o < 3; o++) if (col[o] === U || col[o] === D) { ori = o; break; }
+      if (ori < 0) return { ok: false, piecesOk: false };
+      var c1 = col[(ori + 1) % 3], c2 = col[(ori + 2) % 3], found = -1;
+      for (var j = 0; j < 8; j++) if (c1 === CORNER_COLOR[j][1] && c2 === CORNER_COLOR[j][2] && col[ori] === CORNER_COLOR[j][0]) found = j;
+      if (found < 0) return { ok: false, piecesOk: false };
+      cp.push(found); co.push(ori);
+    }
+    for (var e = 0; e < 12; e++) {
+      var ec = EDGE_FACELET[e].map(function (x) { return faces[x]; }), fe = -1, fo = 0;
+      for (var k = 0; k < 12; k++) {
+        if (ec[0] === EDGE_COLOR[k][0] && ec[1] === EDGE_COLOR[k][1]) { fe = k; fo = 0; }
+        if (ec[0] === EDGE_COLOR[k][1] && ec[1] === EDGE_COLOR[k][0]) { fe = k; fo = 1; }
+      }
+      if (fe < 0) return { ok: false, piecesOk: false };
+      ep.push(fe); eo.push(fo);
+    }
+    var uniq = function (a) { return new Set(a).size === a.length; };
+    if (!uniq(cp) || !uniq(ep)) return { ok: false, piecesOk: false };
+    var tw = co.reduce(function (a, b) { return a + b; }, 0) % 3;
+    var fl = eo.reduce(function (a, b) { return a + b; }, 0) % 2;
+    var par = parity(cp) !== parity(ep);
+    return { ok: !tw && !fl && !par, piecesOk: true, twist: tw, flip: fl, parity: par };
+  }
+
+  function permutations(arr) {
+    if (arr.length <= 1) return [arr.slice()];
+    var out = [];
+    arr.forEach(function (x, i) {
+      var rest = arr.slice(0, i).concat(arr.slice(i + 1));
+      permutations(rest).forEach(function (p) { out.push([x].concat(p)); });
+    });
+    return out;
+  }
+  var PERMS = permutations([0, 1, 2, 3, 4, 5]);
+
+  // colors: 54 array of color ids 0..5 (centers ignored). Returns analysis.
+  function analyze(colors) {
+    var counts = [0, 0, 0, 0, 0, 0], missing = 0;
+    for (var i = 0; i < 54; i++) {
+      if (i % 9 === 4) continue;
+      var c = colors[i];
+      if (c == null || c < 0) missing++; else counts[c]++;
+    }
+    if (missing) return { status: 'incomplete', missing: missing, counts: counts };
+    if (counts.some(function (n) { return n !== 8; })) return { status: 'counts', counts: counts };
+    var valid = [], near = null;
+    PERMS.forEach(function (perm) {
+      // perm[face] = color on that face; build inverse color->face
+      var inv = []; perm.forEach(function (col, face) { inv[col] = face; });
+      var faces = colors.map(function (c, i) { return i % 9 === 4 ? Math.floor(i / 9) : inv[c]; });
+      var d = decode(faces);
+      if (d.ok) valid.push({ perm: perm, faces: faces });
+      else if (d.piecesOk && !near) near = d;
+    });
+    if (valid.length) return { status: 'ok', counts: counts, options: valid };
+    if (near) return { status: near.twist ? 'twist' : 'flip', counts: counts, detail: near };
+    return { status: 'pieces', counts: counts };
+  }
+
+  function facesToString(faces) { return faces.map(function (f) { return FACES[f]; }).join(''); }
+
+  // solve using cubejs (global Cube with initSolver done). tries up to maxTries center choices, returns shortest
+  function solve(colors, maxTries) {
+    var a = analyze(colors);
+    if (a.status !== 'ok') return { analysis: a };
+    var best = null;
+    a.options.slice(0, maxTries || 4).forEach(function (opt) {
+      var str = facesToString(opt.faces);
+      var sol = Cube.fromString(str).solve().trim();
+      var moves = sol ? sol.split(/\s+/) : [];
+      if (!best || moves.length < best.moves.length) best = { moves: moves, perm: opt.perm };
+    });
+    return { analysis: a, moves: best.moves, perm: best.perm };
+  }
+
+  // ---- fault finder: missing piece, twisted corner, flipped edge ----
+  function sameSet(a, b) { if (a.length !== b.length) return false; var sa = a.slice().sort(), sb = b.slice().sort(); return sa.every(function (x, i) { return x === sb[i]; }); }
+  function diagnose(colors) {
+    var a = analyze(colors);
+    if (a.status === 'ok') return { kind: 'ok', analysis: a };
+    if (a.status === 'incomplete') {
+      var miss = []; for (var i = 0; i < 54; i++) if (i % 9 !== 4 && (colors[i] == null || colors[i] < 0)) miss.push(i);
+      var slots = CORNER_FACELET.map(function (c, k) { return { type: 'corner', slot: k, cells: c }; })
+        .concat(EDGE_FACELET.map(function (c, k) { return { type: 'edge', slot: k, cells: c }; }));
+      var hit = slots.filter(function (sl) { return sameSet(sl.cells, miss); })[0];
+      if (!hit) return { kind: 'incomplete', analysis: a };
+      var need = []; a.counts.forEach(function (n, c) { for (var t = n; t < 8; t++) need.push(c); });
+      if (need.length !== hit.cells.length) return { kind: 'incomplete', analysis: a };
+      var fills = [];
+      permutations(need).forEach(function (pc) {
+        var t = colors.slice(); hit.cells.forEach(function (cell, j) { t[cell] = pc[j]; });
+        if (analyze(t).status === 'ok' && !fills.some(function (f) { return f.join() === pc.join(); })) fills.push(pc);
+      });
+      return { kind: 'missing', analysis: a, piece: hit, fills: fills };
+    }
+    if (a.status === 'twist' || a.status === 'flip') {
+      var isT = a.status === 'twist', table = isT ? CORNER_FACELET : EDGE_FACELET, opts = [];
+      table.forEach(function (cells, k) {
+        var shifts = isT ? [1, 2] : [1];
+        shifts.forEach(function (sh) {
+          var t = colors.slice(), n = cells.length;
+          cells.forEach(function (cell, j) { t[cell] = colors[cells[(j + sh) % n]]; });
+          var st = analyze(t).status;
+          if (st === 'ok' || (isT && st === 'flip')) opts.push({ type: isT ? 'corner' : 'edge', slot: k, cells: cells, colors: cells.map(function (c) { return t[c]; }), fixed: t, then: st });
+        });
+      });
+      return { kind: a.status, analysis: a, options: opts };
+    }
+    return { kind: a.status, analysis: a };
+  }
+
+  function randomScramble(n) {
+    var bases = ['U', 'D', 'R', 'L', 'F', 'B', 'M', 'E', 'S'], suf = ['', "'", '2'], out = [], last = '';
+    var axisOf = { U: 1, D: 1, E: 1, R: 0, L: 0, M: 0, F: 2, B: 2, S: 2 }, lastAxis = -1;
+    while (out.length < n) {
+      var b = bases[Math.floor(Math.random() * bases.length)];
+      if (axisOf[b] === lastAxis) continue;
+      lastAxis = axisOf[b];
+      out.push(b + suf[Math.floor(Math.random() * 3)]);
+    }
+    return out;
+  }
+  function invertMoves(m) { return m.slice().reverse().map(function (x) { return x.length === 1 ? x + "'" : (x[1] === "'" ? x[0] : x); }); }
+
+  return { FACES: FACES, faceletGeom: faceletGeom, applyMoves: applyMoves, solvedState: solvedState, voidify: voidify,
+    analyze: analyze, diagnose: diagnose, CORNER_FACELET: CORNER_FACELET, EDGE_FACELET: EDGE_FACELET, solve: solve, randomScramble: randomScramble, parseMove: parseMove, invertMoves: invertMoves, decode: decode };
+})();
+if (typeof module !== 'undefined') module.exports = VC;
+
+</script>
+<script>
+(function(){
+var $ = function(id){ return document.getElementById(id); };
+var COLORS = [
+  {name:'fehér', hex:'#f2f2ee'}, {name:'sárga', hex:'#ffd400'}, {name:'piros', hex:'#c8102e'},
+  {name:'narancs', hex:'#ff6a13'}, {name:'kék', hex:'#0a4fbf'}, {name:'zöld', hex:'#00a35a'}
+];
+var FACE_HU = {U:'Felső', R:'Jobb', F:'Elülső', D:'Alsó', L:'Bal', B:'Hátsó'};
+var SCAN_ORDER = [
+  {f:2, t:'Elülső oldal (F)', d:'Fordítsd a kocka bármelyik oldalát a kamera felé. Ez lesz az elülső oldal. Jegyezd meg, melyik oldala van felül, végig így kell tartani.'},
+  {f:1, t:'Jobb oldal (R)', d:'Forgasd el a kockát függőleges tengely körül úgy, hogy a képen eddig jobbra lévő oldal kerüljön szembe a kamerával. A teteje maradjon felül.'},
+  {f:5, t:'Hátsó oldal (B)', d:'Forgasd tovább ugyanabba az irányba, egy negyed fordulattal.'},
+  {f:4, t:'Bal oldal (L)', d:'Még egy negyed fordulat ugyanabba az irányba.'},
+  {f:0, t:'Felső oldal (U)', d:'Forgasd tovább, amíg az elülső oldal újra a kamera felé néz. Ezután billentsd a kockát úgy, hogy a teteje forduljon a kamera felé (az elülső oldal lefelé megy).'},
+  {f:3, t:'Alsó oldal (D)', d:'Billentsd vissza, majd tovább a másik irányba, hogy az alja nézzen a kamerába (az elülső oldal felfelé megy).'}
+];
+var MOVE_HU = {U:'felső', D:'alsó', F:'elülső', B:'hátsó', L:'bal', R:'jobb'};
+var VIEW_HU = {U:'felülről', D:'alulról', F:'szemből', B:'hátulról', L:'balról', R:'jobbról'};
+
+/* ---------- state ---------- */
+var colors = new Array(54).fill(null), raw = new Array(54).fill(null), manual = new Array(54).fill(false);
+var scanned = [false,false,false,false,false,false];
+var isExample = false, scanIdx = 0, brush = 0;
+
+function toast(t){ var el=$('toast'); el.textContent=t; el.hidden=false; clearTimeout(toast._t); toast._t=setTimeout(function(){el.hidden=true;},2600); }
+
+/* ---------- tabs ---------- */
+function showView(v){
+  ['scan','check','solve'].forEach(function(n){ $('view-'+n).hidden = n!==v; $('tab-'+n).setAttribute('aria-selected', n===v); });
+  if(v==='check') renderNet();
+  if(v==='solve') { resize3d(); }
+}
+document.querySelectorAll('nav.tabs button').forEach(function(b){ b.onclick=function(){ showView(b.dataset.view); }; });
+
+/* ---------- color math ---------- */
+function rgb2hsv(r,g,b){ r/=255;g/=255;b/=255; var mx=Math.max(r,g,b), mn=Math.min(r,g,b), d=mx-mn, h=0;
+  if(d){ if(mx===r) h=((g-b)/d)%6; else if(mx===g) h=(b-r)/d+2; else h=(r-g)/d+4; h*=60; if(h<0)h+=360; }
+  return [h, mx?d/mx:0, mx]; }
+function rgb2lab(r,g,b){ function lin(c){c/=255;return c<=0.04045?c/12.92:Math.pow((c+0.055)/1.055,2.4);}
+  r=lin(r);g=lin(g);b=lin(b);
+  var x=(r*0.4124+g*0.3576+b*0.1805)/0.95047, y=r*0.2126+g*0.7152+b*0.0722, z=(r*0.0193+g*0.1192+b*0.9505)/1.08883;
+  function f(t){return t>0.008856?Math.cbrt(t):7.787*t+16/116;}
+  var fx=f(x),fy=f(y),fz=f(z); return [116*fy-16, 500*(fx-fy), 200*(fy-fz)]; }
+function prelim(rgb){ var hsv=rgb2hsv(rgb[0],rgb[1],rgb[2]), h=hsv[0], s=hsv[1], v=hsv[2];
+  if(v<0.17) return null; /* dark: empty slot / cube interior */
+  if(s<0.28 && v>0.35) return 0;
+  if(h<14||h>=320) return 2; if(h<40) return 3; if(h<75) return 1; if(h<170) return 5; if(h<275) return 4; return 2; }
+var REF_LAB = COLORS.map(function(c){ var n=parseInt(c.hex.slice(1),16); return rgb2lab(n>>16,(n>>8)&255,n&255); });
+function d2(a,b){ var x=a[0]-b[0],y=a[1]-b[1],z=a[2]-b[2]; return 0.5*x*x+y*y+z*z; }
+/* balanced clustering: 8 stickers per color */
+function balance(){
+  var idx=[], labs={};
+  for(var i=0;i<54;i++){ if(i%9===4||!raw[i]||manual[i]||prelim(raw[i])==null) continue; idx.push(i); labs[i]=rgb2lab(raw[i][0],raw[i][1],raw[i][2]); }
+  var cap=[8,8,8,8,8,8]; for(var j=0;j<54;j++) if(manual[j]&&colors[j]!=null) cap[colors[j]]--;
+  if(cap.some(function(c){return c<0;}) || idx.length>cap.reduce(function(a,b){return a+b;},0)) return false;
+  var cent=[0,1,2,3,4,5].map(function(c){ var m=[0,0,0],n=0; idx.forEach(function(i){ if(colors[i]===c){m[0]+=labs[i][0];m[1]+=labs[i][1];m[2]+=labs[i][2];n++;} });
+    return n? [m[0]/n,m[1]/n,m[2]/n] : REF_LAB[c]; });
+  for(var it=0;it<6;it++){
+    var pairs=[]; idx.forEach(function(i){ for(var c=0;c<6;c++) pairs.push([d2(labs[i],cent[c]),i,c]); });
+    pairs.sort(function(a,b){return a[0]-b[0];});
+    var left=cap.slice(), done={};
+    pairs.forEach(function(p){ if(done[p[1]]||left[p[2]]<=0) return; done[p[1]]=1; left[p[2]]--; colors[p[1]]=p[2]; });
+    cent=cent.map(function(old,c){ var m=[0,0,0],n=0; idx.forEach(function(i){ if(colors[i]===c){m[0]+=labs[i][0];m[1]+=labs[i][1];m[2]+=labs[i][2];n++;} }); return n?[m[0]/n,m[1]/n,m[2]/n]:old; });
+  }
+  return true;
+}
+
+/* ---------- camera / photo stage ---------- */
+var cv=$('stageCanvas'), ctx=cv.getContext('2d',{willReadFrequently:true});
+var video=null, stream=null, photo=null, mode=null; // 'live' | 'photo'
+var guide={cx:0.5, cy:0.5, s:0.62};
+var livePreview=null;
+function setSource(w,h){ var k=Math.min(1, 900/Math.max(w,h)); cv.width=Math.round(w*k); cv.height=Math.round(h*k); $('stage').style.aspectRatio=cv.width+'/'+cv.height; }
+function startCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ camFail(); return; }
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960}},audio:false}).then(function(s){
+    stopCam(); stream=s; video=document.createElement('video'); video.playsInline=true; video.muted=true; video.srcObject=s;
+    video.onloadedmetadata=function(){ video.play(); setSource(video.videoWidth,video.videoHeight); mode='live'; $('stageEmpty').hidden=true; $('grabBtn').disabled=false; $('camNote').hidden=true; loop(); };
+  }).catch(function(){ camFail(); });
+}
+function camFail(){ $('camBtn').classList.remove('primary'); $('photoBtn').classList.add('primary'); $('camBtn').hidden=true; $('camBtn2').hidden=true;
+  var ep=document.querySelector('#stageEmpty p'); if(ep) ep.textContent='Itt az élő kamera le van tiltva. Koppints a „Fotó készítése” gombra: telefonon megnyílik a kamera, és a kép azonnal bekerül.';
+  var n=$('camNote'); n.hidden=false; n.textContent='Élő kamerát itt nem kaptunk engedélyt használni. Használd a „Fotó” gombot: telefonon a kamera nyílik meg, és a kép azonnal bekerül.'; toast('Az élő kamera nem érhető el. Fotóval is megy.'); }
+function stopCam(){ if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; } video=null; }
+function loadPhoto(file){
+  if(!file) return; var url=URL.createObjectURL(file), img=new Image();
+  img.onload=function(){ stopCam(); photo=img; mode='photo'; setSource(img.naturalWidth,img.naturalHeight); $('stageEmpty').hidden=true; $('grabBtn').disabled=false; draw(); };
+  img.src=url;
+}
+['photoIn','photoIn2','galleryIn'].forEach(function(id){ $(id).onchange=function(e){ loadPhoto(e.target.files[0]); e.target.value=''; }; });
+$('camBtn').onclick=startCam; $('camBtn2').onclick=startCam;
+$('guideSize').oninput=function(e){ guide.s=e.target.value/100; draw(); };
+function gbox(){ var side=guide.s*Math.min(cv.width,cv.height); return {x:guide.cx*cv.width-side/2, y:guide.cy*cv.height-side/2, side:side}; }
+function sampleCells(){
+  var g=gbox(), cell=g.side/3, out=[];
+  for(var r=0;r<3;r++) for(var c=0;c<3;c++){
+    if(r===1&&c===1){ out.push(null); continue; }
+    var pw=Math.max(2,Math.round(cell*0.42)), x=Math.round(g.x+c*cell+cell/2-pw/2), y=Math.round(g.y+r*cell+cell/2-pw/2);
+    x=Math.max(0,Math.min(cv.width-pw,x)); y=Math.max(0,Math.min(cv.height-pw,y));
+    var d=ctx.getImageData(x,y,pw,pw).data, R=0,G=0,B=0,n=0;
+    for(var k=0;k<d.length;k+=4){ R+=d[k];G+=d[k+1];B+=d[k+2];n++; }
+    out.push([R/n,G/n,B/n]);
+  }
+  return out;
+}
+function draw(){
+  if(mode==='live'&&video) ctx.drawImage(video,0,0,cv.width,cv.height);
+  else if(mode==='photo'&&photo) ctx.drawImage(photo,0,0,cv.width,cv.height);
+  else return;
+  var samp=sampleCells(), g=gbox(), cell=g.side/3, lw=Math.max(2,cv.width/300);
+  ctx.save(); ctx.lineWidth=lw; ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.shadowColor='rgba(0,0,0,.6)'; ctx.shadowBlur=4;
+  for(var i=0;i<=3;i++){ ctx.beginPath(); ctx.moveTo(g.x+i*cell,g.y); ctx.lineTo(g.x+i*cell,g.y+g.side); ctx.stroke(); ctx.beginPath(); ctx.moveTo(g.x,g.y+i*cell); ctx.lineTo(g.x+g.side,g.y+i*cell); ctx.stroke(); }
+  ctx.shadowBlur=0;
+  samp.forEach(function(s,k){ var r=Math.floor(k/3), c=k%3, cx=g.x+c*cell+cell/2, cy=g.y+r*cell+cell/2;
+    if(!s){ ctx.strokeStyle='rgba(255,255,255,.5)'; ctx.setLineDash([lw*2,lw*2]); ctx.beginPath(); ctx.arc(cx,cy,cell*0.22,0,7); ctx.stroke(); ctx.setLineDash([]); return; }
+    var pc=prelim(s); ctx.strokeStyle= pc==null?'#fff':'#000'; ctx.fillStyle= pc==null?'rgba(0,0,0,.5)':COLORS[pc].hex; ctx.beginPath(); ctx.arc(cx,cy,cell*0.12,0,7); ctx.fill(); ctx.stroke(); });
+  ctx.restore();
+}
+var lastT=0;
+function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>60){ lastT=t||0; draw(); } requestAnimationFrame(loop); }
+(function(){ var drag=null;
+  cv.addEventListener('pointerdown',function(e){ if(!mode) return; var b=cv.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,cx:guide.cx,cy:guide.cy,w:b.width,h:b.height}; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove',function(e){ if(!drag) return; guide.cx=Math.min(1,Math.max(0,drag.cx+(e.clientX-drag.x)/drag.w)); guide.cy=Math.min(1,Math.max(0,drag.cy+(e.clientY-drag.y)/drag.h)); if(mode==='photo') draw(); });
+  cv.addEventListener('pointerup',function(){ drag=null; }); cv.addEventListener('pointercancel',function(){ drag=null; });
+})();
+$('grabBtn').onclick=function(){
+  if(!mode) return;
+  if(mode==='live') ctx.drawImage(video,0,0,cv.width,cv.height); else ctx.drawImage(photo,0,0,cv.width,cv.height);
+  var samp=sampleCells(), f=SCAN_ORDER[scanIdx].f;
+  if(isExample){ colors.fill(null); raw.fill(null); manual.fill(false); isExample=false; }
+  samp.forEach(function(s,k){ if(!s) return; var i=f*9+k; raw[i]=s; manual[i]=false; colors[i]=prelim(s); });
+  scanned[scanIdx]=true; draw();
+  var all=scanned.every(Boolean);
+  if(all && balance()) toast('Mind a 6 oldal kész, a színeket újra csoportosítottam.');
+  else toast(SCAN_ORDER[scanIdx].t+' rögzítve.');
+  var nxt=scanned.indexOf(false); if(nxt<0) nxt=Math.min(scanIdx+1,5);
+  if(all && scanIdx===5){ invalidateSolution(); showView('check'); }
+  scanIdx = all && scanIdx===5 ? 5 : (scanned.indexOf(false)>=0? scanned.indexOf(false) : nxt);
+  invalidateSolution(); renderSteps();
+};
+function renderSteps(){
+  var o=SCAN_ORDER[scanIdx]; $('faceBadge').textContent=VC.FACES[o.f]; $('instrTitle').textContent=(scanIdx+1)+'/6 · '+o.t; $('instrText').textContent=o.d;
+  var el=$('steps'); el.innerHTML='';
+  SCAN_ORDER.forEach(function(s,k){
+    var b=document.createElement('button'); b.className='step'; b.setAttribute('aria-current',k===scanIdx);
+    var m=document.createElement('span'); m.className='mini';
+    for(var c=0;c<9;c++){ var i=document.createElement('i'); var col=colors[s.f*9+c]; if(c===4) i.className='c'; else if(col!=null && !isExample) i.style.background=COLORS[col].hex; m.appendChild(i); }
+    b.appendChild(m); var t=document.createElement('span'); t.textContent=VC.FACES[s.f]+(scanned[k]&&!isExample?' ✓':''); b.appendChild(t);
+    b.onclick=function(){ scanIdx=k; renderSteps(); }; el.appendChild(b);
+  });
+}
+$('toCheck').onclick=function(){ showView('check'); };
+
+/* ---------- net editor ---------- */
+var NET_POS={U:[0,1],L:[1,0],F:[1,1],R:[1,2],B:[1,3],D:[2,1]};
+var fix={pick:true, pickable:false, options:[], sel:null}, hlCells=[];
+function renderNet(){
+  var diag=VC.diagnose(colors); renderFixer(diag);
+  var net=$('net'); net.innerHTML='';
+  VC.FACES.forEach(function(F,f){
+    var face=document.createElement('div'); face.className='face'; face.style.gridRow=NET_POS[F][0]+1; face.style.gridColumn=NET_POS[F][1]+1;
+    for(var k=0;k<9;k++){ (function(k){
+      var i=f*9+k, b=document.createElement('button'); b.className='cell';
+      if(k===4){ b.className+=' center'; b.disabled=true; b.setAttribute('aria-label',FACE_HU[F]+' oldal közepe (lyuk)'); }
+      else { if(colors[i]==null) b.className+=' unknown'; else b.style.background=COLORS[colors[i]].hex;
+        if(manual[i]) b.className+=' manual';
+        if(hlCells.indexOf(i)>=0) b.className+=' hl';
+        b.setAttribute('aria-label',FACE_HU[F]+' oldal '+(k+1)+'. mező: '+(colors[i]==null?'ismeretlen':COLORS[colors[i]].name));
+        b.onclick=function(){
+          if(fix.pickable && fix.pick){ var o=fix.options.filter(function(op){ return op.cells.indexOf(i)>=0; })[0]; if(o){ fix.sel=o; renderNet(); return; } }
+          if(brush<0){ colors[i]=null; manual[i]=false; } else { colors[i]=brush; manual[i]=true; }
+          isExample=false; fix.sel=null; invalidateSolution(); renderNet(); }; }
+      face.appendChild(b); })(k); }
+    var l=document.createElement('span'); l.className='lbl'; l.textContent=F+' · '+FACE_HU[F]; face.appendChild(l);
+    net.appendChild(face);
+  });
+  renderPalette(); $('exampleBanner').hidden=!isExample; checkState(diag.analysis, diag.kind);
+}
+var POS_HU={U:'felül',D:'alul',F:'elöl',B:'hátul',R:'jobbra',L:'balra'}, ADJ_HU={U:'felső',D:'alsó',F:'elülső',B:'hátsó',R:'jobb',L:'bal'};
+function fOf(i){ return VC.FACES[Math.floor(i/9)]; }
+function slotAdj(cells){ return cells.map(function(c){return ADJ_HU[fOf(c)];}).join('–'); }
+function cap(w){ return w.charAt(0).toUpperCase()+w.slice(1); }
+function az(w){ return (/^[aáeéiíoóöőuúüű]/i.test(w)?'az ':'a ')+w; }
+function slotName(cells){ return slotAdj(cells)+(cells.length===3?' sarok':' él'); }
+function colorNames(cols){ return cols.map(function(c){return COLORS[c].name;}).join('–'); }
+function placement(cells,cols){ return cells.map(function(c,j){ return POS_HU[fOf(c)]+' <b>'+COLORS[cols[j]].name+'</b>'; }).join(', '); }
+function dots(cols){ return '<span class="dots">'+cols.map(function(c){return '<i style="background:'+COLORS[c].hex+'"></i>';}).join('')+'</span>'; }
+function renderFixer(d){
+  var el=$('fixer'), h='';
+  hlCells=[]; fix.pickable=false;
+  if(d.kind==='missing'){
+    hlCells=d.piece.cells.slice(); var word=d.piece.type==='corner'?'sarok':'él';
+    if(d.fills.length){ var fc=d.fills[0];
+      h='<h3>Hiányzó '+word+' megtalálva</h3><p>'+cap(az(slotName(d.piece.cells)))+' helye üres. A többi darab alapján oda ez a darab illik: '+dots(fc)+' <b>'+colorNames(fc)+'</b>.</p>'+
+        '<div class="place">Így tedd vissza: '+placement(d.piece.cells,fc)+'.</div>'+
+        '<div class="row"><button class="btn primary" id="fxFill">Visszaraktam, írd be a hálóba</button></div>';
+    } else h='<h3>Hiányzó '+word+'</h3><p>'+cap(az(slotName(d.piece.cells)))+' helyére egyik megmaradt szín-kombináció sem illik helyesen. Valószínűleg egy másik matrica is rossz színt kapott, nézd át a hálót.</p>';
+    el.innerHTML=h; el.hidden=false;
+    var fb=$('fxFill'); if(fb) fb.onclick=function(){ d.piece.cells.forEach(function(c,j){ colors[c]=d.fills[0][j]; manual[c]=true; }); invalidateSolution(); toast('Beírva. A kocka újra teljes.'); renderNet(); };
+    return;
+  }
+  if(d.kind==='incomplete'){
+    var m=d.analysis.missing;
+    el.innerHTML='<h3>Hiányzó matricák</h3><p>'+(m<=3?'Ha egy darab esett ki, jelöld üresnek (?) a helyének <b>összes</b> matricáját, és kiszámolom, melyik darab illik oda és hogyan.':'Olvasd be vagy színezd ki a hiányzó matricákat.')+'</p>';
+    el.hidden=false; return;
+  }
+  if(d.kind==='twist'||d.kind==='flip'){
+    var corner=d.kind==='twist'; fix.options=d.options; fix.pickable=true;
+    if(fix.sel && !d.options.some(function(o){return o.slot===fix.sel.slot&&o.type===fix.sel.type;})) fix.sel=null;
+    if(fix.sel) fix.sel=d.options.filter(function(o){return o.slot===fix.sel.slot&&o.type===fix.sel.type;})[0];
+    h='<h3>'+(corner?'Egy sarok el van csavarva':'Egy él meg van fordítva')+'</h3>';
+    if(!fix.pick){
+      h+='<p>Színjavító mód: koppints a rossz matricákra a kiválasztott színnel.</p><button class="linkbtn" id="fxBack">Mégis kiesett egy '+(corner?'sarok':'él')+', mutasd a javítást</button>';
+    } else {
+      h+='<p>Ez akkor szokott előfordulni, ha egy kiesett '+(corner?'sarkot':'élt')+' rossz állásban raktak vissza. Koppints a hálón a kiesett darab bármelyik matricájára, vagy válaszd ki a listából.</p>';
+      if(fix.sel){ var o=fix.sel; hlCells=o.cells.slice();
+        h+='<div class="place">Vedd ki '+az(slotAdj(o.cells))+(corner?' sarkot':' élt')+' ('+dots(o.cells.map(function(c){return colors[c];}))+' '+colorNames(o.cells.map(function(c){return colors[c];}))+'), és tedd vissza így: '+placement(o.cells,o.colors)+'.'+
+          (corner?' Ha a darab laza, a helyén is elcsavarhatod.':' Ez ugyanaz, mintha megfordítanád a helyén.')+'</div>'+
+          '<div class="row"><button class="btn primary" id="fxApply">Kész, visszaraktam</button><button class="btn" id="fxCancel">Másikat választok</button></div>';
+      } else {
+        h+='<div class="opts">'+d.options.map(function(o,k){ var cur=o.cells.map(function(c){return colors[c];});
+          return '<button class="btn opt" data-k="'+k+'">'+dots(cur)+'<span>'+slotName(o.cells)+'</span></button>'; }).join('')+'</div>'+
+          '<div class="row"><button class="linkbtn" id="fxAny">Nem tudom, melyik volt</button><button class="linkbtn" id="fxColors">Nem esett ki semmi, csak a színek rosszak</button></div>';
+      }
+    }
+    el.innerHTML=h; el.hidden=false;
+    el.querySelectorAll('.opt').forEach(function(b){ b.onclick=function(){ fix.sel=d.options[+b.dataset.k]; renderNet(); }; });
+    var q=function(id,fn){ var x=$(id); if(x) x.onclick=fn; };
+    q('fxAny',function(){ fix.sel=d.options[0]; renderNet(); toast('Bármelyik '+(corner?'sarok':'él')+' megfelel: így a kocka újra kirakható lesz.'); });
+    q('fxColors',function(){ fix.pick=false; fix.sel=null; renderNet(); });
+    q('fxBack',function(){ fix.pick=true; renderNet(); });
+    q('fxCancel',function(){ fix.sel=null; renderNet(); });
+    q('fxApply',function(){ var o=fix.sel; colors=o.fixed.slice(); o.cells.forEach(function(c){ manual[c]=true; }); fix.sel=null; invalidateSolution();
+      toast(o.then==='ok'?'Javítva, a kocka most már megoldható.':'Sarok rendben. Van még egy fordított él is.'); renderNet(); });
+    return;
+  }
+  el.hidden=true; el.innerHTML='';
+}
+function renderPalette(){
+  var p=$('palette'); p.innerHTML=''; var cnt=[0,0,0,0,0,0]; colors.forEach(function(c,i){ if(i%9!==4&&c!=null) cnt[c]++; });
+  COLORS.forEach(function(c,k){ var b=document.createElement('button'); b.className='swatch'; b.setAttribute('aria-pressed',k===brush);
+    b.innerHTML='<b style="background:'+c.hex+'"></b><span>'+c.name+'</span><span class="cnt'+(cnt[k]!==8?' bad':'')+'">'+cnt[k]+'/8</span>';
+    b.onclick=function(){ brush=k; renderPalette(); }; p.appendChild(b); });
+  var e=document.createElement('button'); e.className='swatch'; e.setAttribute('aria-pressed',brush<0); e.setAttribute('aria-label','Üres hely (hiányzó darab)');
+  e.innerHTML='<b class="q">?</b><span>üres</span><span class="cnt">&nbsp;</span>'; e.onclick=function(){ brush=-1; renderPalette(); }; p.appendChild(e);
+}
+function analysisText(a){
+  var C=function(i){return COLORS[i].name;};
+  switch(a.status){
+    case 'ok': return ['ok','A beolvasás rendben van, a kocka megoldható.'];
+    case 'incomplete': return ['warn','Még '+a.missing+' matrica színe hiányzik. Olvasd be a hiányzó oldalakat, vagy színezd ki kézzel.'];
+    case 'counts': var bad=a.counts.map(function(n,i){return n!==8?C(i)+' '+n:null;}).filter(Boolean);
+      return ['bad','Minden színből 8 kell. Most: '+bad.join(', ')+'. Koppints a hibás matricákra a helyes színnel.'];
+    case 'twist': return ['bad','Ebben az állásban a kocka nem rakható ki: egy sarok el van csavarva. Lásd lent a hibakeresőt.'];
+    case 'flip': return ['bad','Ebben az állásban a kocka nem rakható ki: egy él meg van fordítva. Lásd lent a hibakeresőt.'];
+    default: return ['bad','Van olyan darab, ami nem létezhet (például két ellentétes szín egy darabon, vagy egy darab kétszer). Ellenőrizd a színeket.'];
+  }
+}
+function checkState(pre,kind){ var a=pre||VC.analyze(colors), t= kind==='missing'?['warn','Egy darab hiányzik a kockából. Lent megmutatom, melyik az, és hogyan kell visszarakni.']:analysisText(a), m=$('checkMsg'); m.className='msg '+t[0]; m.textContent=t[1]; $('solveBtn').disabled=a.status!=='ok'; return a; }
+$('clearBtn').onclick=function(){ colors.fill(null); raw.fill(null); manual.fill(false); scanned=[false,false,false,false,false,false]; isExample=false; scanIdx=0; invalidateSolution(); renderNet(); renderSteps(); };
+$('exampleBtn').onclick=function(){ loadExample(); renderNet(); renderSteps(); };
+function loadExample(){
+  var st=VC.voidify(VC.applyMoves(VC.solvedState(), VC.randomScramble(24)));
+  var map=[0,2,5,1,3,4]; // U white, R red, F green, D yellow, L orange, B blue
+  colors=st.map(function(x){return x==null?null:map[x];}); raw.fill(null); manual.fill(false); isExample=true; scanned=[false,false,false,false,false,false]; invalidateSolution();
+}
+
+/* ---------- solver (worker with main-thread fallback) ---------- */
+var solverReady=false, worker=null, reqId=0, pending={};
+var CDN=['https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/cube.js','https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/solve.js'];
+function setPill(ok,t){ var p=$('solverPill'); p.className='pill '+(ok?'ok':'busy'); p.textContent=t; }
+function initSolver(){
+  if(typeof Cube==='undefined'){ setPill(false,'A megoldó nem töltődött be (nincs internet?)'); return; }
+  var fallback=function(){ if(solverReady) return; worker=null; setTimeout(function(){ Cube.initSolver(); solverReady=true; setPill(true,'Megoldó kész'); onSolverReady(); },30); };
+  try{
+    var src='try{importScripts('+JSON.stringify(CDN[0])+','+JSON.stringify(CDN[1])+');Cube.initSolver();postMessage({ready:1});}catch(e){postMessage({fail:String(e)});}'+
+      'onmessage=function(e){var r=e.data.strs.map(function(s){return Cube.fromString(s).solve().trim();});postMessage({id:e.data.id,res:r});};';
+    worker=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+    var to=setTimeout(fallback,20000);
+    worker.onmessage=function(e){ var d=e.data;
+      if(d.ready){ clearTimeout(to); solverReady=true; setPill(true,'Megoldó kész'); onSolverReady(); }
+      else if(d.fail){ clearTimeout(to); fallback(); }
+      else if(pending[d.id]){ pending[d.id](d.res); delete pending[d.id]; } };
+    worker.onerror=function(){ clearTimeout(to); fallback(); };
+  }catch(e){ fallback(); }
+}
+function solveStrings(strs,cb){
+  if(worker){ var id=++reqId; pending[id]=cb; worker.postMessage({id:id,strs:strs}); }
+  else setTimeout(function(){ cb(strs.map(function(s){return Cube.fromString(s).solve().trim();})); },20);
+}
+var FL='URFDLB';
+var solution=null, wantSolve=false;
+function invalidateSolution(){ solution=null; }
+function runSolve(){
+  var a=checkState(); if(a.status!=='ok') return;
+  if(!solverReady){ wantSolve=true; setPill(false,'Megoldó betöltése… utána indul'); return; }
+  var base=colors.slice(), opts=a.options.slice(0,4);
+  $('solveBtn').disabled=true; $('solveBtn').textContent='Számolás…';
+  solveStrings(opts.map(function(o){return o.faces.map(function(f){return FL[f];}).join('');}), function(res){
+    var best=null; res.forEach(function(s){ var mv=s?s.split(/\s+/):[]; if(!best||mv.length<best.length) best=mv; });
+    solution={base:base, moves:best}; $('solveBtn').textContent='Megoldás keresése'; $('solveBtn').disabled=false;
+    showView('solve'); startPlayer();
+  });
+}
+function onSolverReady(){ if(wantSolve){ wantSolve=false; runSolve(); } else if(!solution && isExample){ runSolve(); } }
+$('solveBtn').onclick=runSolve;
+
+/* ---------- 3D ---------- */
+var three=$('three'), renderer, scene, camera, root, cubies=[], animating=false;
+function init3d(){
+  if(typeof THREE==='undefined') return false;
+  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true}); renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  three.insertBefore(renderer.domElement, three.firstChild);
+  scene=new THREE.Scene(); camera=new THREE.PerspectiveCamera(32,1,0.1,100); camera.position.set(5.2,4.4,7.4); camera.lookAt(0,0,0);
+  scene.add(new THREE.AmbientLight(0xffffff,0.75)); var dl=new THREE.DirectionalLight(0xffffff,0.55); dl.position.set(4,8,6); scene.add(dl);
+  root=new THREE.Group(); scene.add(root);
+  var drag=null;
+  three.addEventListener('pointerdown',function(e){ if(e.target.closest('button')) return; drag={x:e.clientX,y:e.clientY,rx:root.rotation.x,ry:root.rotation.y}; three.setPointerCapture(e.pointerId); });
+  three.addEventListener('pointermove',function(e){ if(!drag) return; root.rotation.y=drag.ry+(e.clientX-drag.x)*0.01; root.rotation.x=Math.max(-1.3,Math.min(1.3,drag.rx+(e.clientY-drag.y)*0.01)); });
+  three.addEventListener('pointerup',function(){drag=null;}); three.addEventListener('pointercancel',function(){drag=null;});
+  $('resetView').onclick=function(){ root.rotation.set(0,0,0); };
+  window.addEventListener('resize',resize3d);
+  (function tick(){ requestAnimationFrame(tick); if(!$('view-solve').hidden) renderer.render(scene,camera); })();
+  return true;
+}
+function resize3d(){ if(!renderer) return; var w=three.clientWidth, h=three.clientHeight; if(!w||!h) return; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }
+var bodyGeo, stickerGeo, bodyMat, stickerMats;
+function buildCube(state){
+  cubies.forEach(function(c){ root.remove(c); }); cubies=[];
+  if(!bodyGeo){ bodyGeo=new THREE.BoxGeometry(0.96,0.96,0.96); stickerGeo=new THREE.PlaneGeometry(0.8,0.8);
+    bodyMat=new THREE.MeshLambertMaterial({color:0x15171c}); stickerMats=COLORS.map(function(c){ return new THREE.MeshLambertMaterial({color:c.hex}); }); }
+  var map={};
+  for(var x=-1;x<=1;x++) for(var y=-1;y<=1;y++) for(var z=-1;z<=1;z++){
+    if((x===0)+(y===0)+(z===0)>=2) continue;
+    var g=new THREE.Group(); g.position.set(x,y,z); g.add(new THREE.Mesh(bodyGeo,bodyMat)); root.add(g); cubies.push(g); map[x+','+y+','+z]=g; }
+  for(var i=0;i<54;i++){ if(i%9===4||state[i]==null) continue;
+    var ge=VC.faceletGeom(Math.floor(i/9),i%9), cub=map[ge.p.join(',')], m=new THREE.Mesh(stickerGeo,stickerMats[state[i]]);
+    m.position.set(ge.n[0]*0.485,ge.n[1]*0.485,ge.n[2]*0.485); m.lookAt(ge.n[0]*2,ge.n[1]*2,ge.n[2]*2); cub.add(m); }
+}
+var AX=['x','y','z'];
+function animateMove(m,dur,cb){
+  var mv=VC.parseMove(m), k=mv.sign*mv.q, target=k*Math.PI/2, axis=AX[mv.axis];
+  var pivot=new THREE.Group(); root.add(pivot);
+  var layer=cubies.filter(function(c){ return Math.round(c.position[axis])===mv.layer; });
+  layer.forEach(function(c){ pivot.attach(c); });
+  if(Math.abs(k)===2) dur*=1.4;
+  var reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches; if(reduce) dur=1;
+  var t0=performance.now(); animating=true;
+  (function step(now){ var p=Math.min(1,(now-t0)/dur), e=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2; pivot.rotation[axis]=target*e;
+    if(p<1){ requestAnimationFrame(step); return; }
+    layer.forEach(function(c){ root.attach(c); c.updateMatrix(); var el=c.matrix.elements;
+      [0,1,2,4,5,6,8,9,10,12,13,14].forEach(function(j){ el[j]=Math.round(el[j]); }); c.matrix.decompose(c.position,c.quaternion,c.scale); });
+    root.remove(pivot); animating=false; cb&&cb(); })(t0);
+}
+
+/* ---------- player ---------- */
+var pos=0, playing=false;
+function speed(){ return 1350-$('speed').value; }
+function explain(m){ var f=m[0], s=m.slice(1); var dir= s==="'"?'órával szemben':(s==='2'?'fél fordulat (180°)':'órairányba');
+  return '<strong>'+MOVE_HU[f].charAt(0).toUpperCase()+MOVE_HU[f].slice(1)+' oldal, '+dir+'</strong>'+(s==='2'?'Mindegy, merre forgatod.':'Úgy nézve, mintha '+VIEW_HU[f]+' látnád a kockát.'); }
+function startPlayer(){
+  pos=0; playing=false;
+  var base=solution.base, n=function(i){return COLORS[base[i]].name;};
+  // corner U9 / R1 / F3 = front-right-top corner
+  $('orient').innerHTML='Tartsd a kockát úgy, ahogy beolvastad: az <b>elülső oldal</b> feléd, a <b>teteje</b> felül. Ellenőrzés: az elöl jobb felső sarok elöl <b>'+n(20)+'</b>, felül <b>'+n(8)+'</b>, jobbra <b>'+n(9)+'</b>.';
+  if(!renderer && !init3d()){ $('three').textContent='A 3D nézet nem töltődött be.'; }
+  resize3d(); if(renderer){ root.rotation.set(0,0,0); buildCube(base); }
+  renderMoves(); updateUI();
+}
+function renderMoves(){
+  var el=$('moves'); el.innerHTML='';
+  solution.moves.forEach(function(m,i){ var b=document.createElement('button'); b.textContent=m; b.onclick=function(){ jump(i+1); }; el.appendChild(b); });
+}
+function updateUI(){
+  var mv=solution.moves, done=pos>=mv.length;
+  $('bigMove').textContent= mv.length===0?'✓':(done?'✓':mv[pos]);
+  $('moveExp').innerHTML= mv.length===0?'<strong>A kocka már ki van rakva.</strong>':(done?'<strong>Kész, a kocka kirakva!</strong>'+mv.length+' lépés összesen.':'<span class="muted">'+(pos+1)+'. lépés / '+mv.length+'</span>'+explain(mv[pos]));
+  $('prog').style.width=(mv.length?pos/mv.length*100:100)+'%';
+  Array.prototype.forEach.call($('moves').children,function(b,i){ b.className= i<pos?'done':(i===pos?'cur':''); });
+  $('bPlay').textContent=playing?'❚❚':'▶'; $('bPlay').setAttribute('aria-label',playing?'Szünet':'Lejátszás');
+}
+function next(cb){ if(animating||!solution||pos>=solution.moves.length){ cb&&cb(false); return; }
+  var m=solution.moves[pos]; pos++; updateUI(); if(!renderer){ cb&&cb(true); return; } animateMove(m,speed(),function(){ cb&&cb(true); }); }
+function prev(){ if(animating||!solution||pos<=0) return; pos--; var m=VC.invertMoves([solution.moves[pos]])[0]; updateUI(); if(renderer) animateMove(m,speed()); }
+function jump(k){ playing=false; if(animating){ setTimeout(function(){ jump(k); },60); return; } pos=k; if(renderer) buildCube(VC.applyMoves(solution.base, solution.moves.slice(0,k))); updateUI(); }
+function play(){ if(!playing) return; next(function(ok){ if(!ok){ playing=false; updateUI(); return; } setTimeout(play, 120); }); }
+$('bNext').onclick=function(){ playing=false; next(); updateUI(); };
+$('bPrev').onclick=function(){ playing=false; prev(); };
+$('bStart').onclick=function(){ jump(0); };
+$('bEnd').onclick=function(){ if(solution) jump(solution.moves.length); };
+$('bPlay').onclick=function(){ if(!solution) return; if(pos>=solution.moves.length) jump(0); playing=!playing; updateUI(); play(); };
+
+/* ---------- boot ---------- */
+loadExample(); renderSteps(); renderNet();
+setTimeout(initSolver, 300);
+})();
+</script>
+
+</body>
+</html>
