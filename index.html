@@ -136,7 +136,7 @@ button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px soli
 .orient b{color:var(--ink)}
 .legend{font-size:.82rem;color:var(--muted);display:grid;grid-template-columns:auto 1fr;gap:2px 10px}
 .legend code{font-family:var(--f-mono);color:var(--ink)}
-.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:.9rem;z-index:20;max-width:calc(100% - 32px)}
+.toast{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:.9rem;z-index:20;max-width:calc(100% - 32px)}
 @media (prefers-reduced-motion:reduce){.progress i{transition:none}}
 </style>
 
@@ -930,19 +930,26 @@ function drawAuto(){
   }
   $('glareNote').hidden=!glareN;
 }
-/* live auto mode: capture by itself once the same colors are seen for a moment, and only for a new face */
-var stableN=0, lastSig='', capturedSig='', STABLE_NEED=7;
+/* live auto mode: capture by itself once the face holds still, and only for a new face.
+   Stability is judged on the measured colors (Lab), not on the guessed color names: a sticker
+   whose color sits between two names flickered and the face was never captured, which shifted
+   every later face into the wrong slot. */
+var stableN=0, prevLab=null, capturedLab=null, STABLE_NEED=7, armed=true, lostN=0, capT=0;
+function sampLab(samp){ return samp.map(function(s){ return s? rgb2lab(s[0],s[1],s[2]) : null; }); }
+function labMove(a,b){ var mx=0; for(var i=0;i<9;i++){ if(!a[i]||!b[i]) continue; mx=Math.max(mx,Math.sqrt(d2(a[i],b[i]))); } return mx; }
+function labChanged(a,b){ var n=0; for(var i=0;i<9;i++){ if(!a[i]||!b[i]) continue; if(Math.sqrt(d2(a[i],b[i]))>18) n++; } return n; }
 function setStatus(t){ var el=$('scanStatus'); el.hidden=!t; el.textContent=t||''; }
 function autoTick(){
   if(scanMode!=='auto'){ setStatus(''); return; }
   if(mode==='photo'){ setStatus(lastSamp?T('stPhotoFound'):T('stNotFound')); return; }
-  if(!lastSamp){ stableN=0; lastSig=''; setStatus(T('stSearching')); return; }
-  var sig=lastSamp.map(function(s){ return s?prelim(s):'x'; }).join('');
-  if(sig.indexOf('null')>=0){ stableN=0; setStatus(T('stSearching')); return; }
-  if(sig===capturedSig){ setStatus(T('stCaptured')); stableN=0; return; }
-  stableN = sig===lastSig ? stableN+1 : 0; lastSig=sig;
+  if(!lastSamp){ stableN=0; prevLab=null; if(++lostN>=3) armed=true; setStatus(armed?T('stSearching'):T('stCaptured')); return; }
+  lostN=0;
+  if(lastSamp.filter(function(s){ return s && !isDark(s); }).length<8){ stableN=0; prevLab=null; setStatus(T('stSearching')); return; }
+  var L=sampLab(lastSamp);
+  if(!armed){ if(capturedLab && labChanged(L,capturedLab)>=3 && performance.now()-capT>1000) armed=true; else { stableN=0; prevLab=L; setStatus(T('stCaptured')); return; } }
+  stableN = (prevLab && labMove(L,prevLab)<14) ? stableN+1 : 0; prevLab=L;
   setStatus(T('stHold', Math.min(100,Math.round(stableN/STABLE_NEED*100))));
-  if(stableN>=STABLE_NEED){ stableN=0; capturedSig=sig; grab(); setStatus(T('stCaptured')); }
+  if(stableN>=STABLE_NEED) grab();
 }
 var lastT=0;
 function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>80){ lastT=t||0; draw(); autoTick(); } requestAnimationFrame(loop); }
@@ -960,7 +967,7 @@ function grab(){
   if(scanMode==='auto') det=detectNow();
   var samp=sampleCells(), f=SCAN_FACES[scanIdx];
   if(!samp){ draw(); toast(T('notFound')); return; }
-  if(scanMode==='auto') capturedSig=samp.map(function(s){ return s?prelim(s):'x'; }).join('');
+  if(scanMode==='auto'){ capturedLab=sampLab(samp); armed=false; capT=performance.now(); stableN=0; setStatus(T('stCaptured')); }
   if(isExample){ colors.fill(null); raw.fill(null); manual.fill(false); isExample=false; }
   samp.forEach(function(s,k){ if(!s) return; var i=f*9+k; raw[i]=s; manual[i]=false; });
   scanned[scanIdx]=true; classifyAll(); draw();
@@ -1251,7 +1258,7 @@ document.querySelectorAll('.langbtn').forEach(function(b){ b.onclick=function(){
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet();
 setTimeout(initSolver, 300);
-window.__vc={ guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); }, get colors(){return colors;}, get scanned(){return scanned;} };
+window.__vc={ guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); }, get colors(){return colors;}, get scanned(){return scanned;}, rawPre:function(){ return raw.map(function(r){ return r?prelim(r):null; }); } };
 })();
 </script>
 
