@@ -592,8 +592,8 @@ var STR = {
   camNote:'Live camera is not allowed here. Use “Photo”: on a phone it opens the camera and the picture comes straight in.',
   camToast:'Live camera is not available. Photos work.',
   scan:[ ['Front face (F)','Point any face of the cube at the camera. This is the front. Remember which side is on top and keep it there.'],
-   ['Right face (R)','Turn the cube about the vertical axis so the face that was on the right of the picture now faces the camera. Keep the top on top.'],
-   ['Back face (B)','Another quarter turn in the same direction.'],
+   ['Right face (R)','Turn the cube about the vertical axis so the face that was on the right of the picture now faces the camera (the arrow on the picture shows it). Keep the top on top.'],
+   ['Back face (B)','Another quarter turn in the same direction. Follow the arrow on the picture.'],
    ['Left face (L)','One more quarter turn in the same direction.'],
    ['Up face (U)','Turn on until the front faces the camera again, then tip the top toward the camera (the front goes down).'],
    ['Down face (D)','Tip it back, then on the other way so the bottom faces the camera (the front goes up).'] ],
@@ -657,8 +657,8 @@ var STR = {
   camNote:'Élő kamerát itt nem kaptunk engedélyt használni. Használd a „Fotó” gombot: telefonon a kamera nyílik meg, és a kép azonnal bekerül.',
   camToast:'Az élő kamera nem érhető el. Fotóval is megy.',
   scan:[ ['Elülső oldal (F)','Fordítsd a kocka bármelyik oldalát a kamera felé. Ez lesz az elülső oldal. Jegyezd meg, melyik oldala van felül, végig így kell tartani.'],
-   ['Jobb oldal (R)','Forgasd el a kockát függőleges tengely körül úgy, hogy a képen eddig jobbra lévő oldal kerüljön szembe a kamerával. A teteje maradjon felül.'],
-   ['Hátsó oldal (B)','Forgasd tovább ugyanabba az irányba, egy negyed fordulattal.'],
+   ['Jobb oldal (R)','Forgasd el a kockát függőleges tengely körül úgy, hogy a képen eddig jobbra lévő oldal kerüljön szembe a kamerával (a képen nyíl mutatja). A teteje maradjon felül.'],
+   ['Hátsó oldal (B)','Forgasd tovább ugyanabba az irányba, egy negyed fordulattal. Kövesd a képen a nyilat.'],
    ['Bal oldal (L)','Még egy negyed fordulat ugyanabba az irányba.'],
    ['Felső oldal (U)','Forgasd tovább, amíg az elülső oldal újra a kamera felé néz. Ezután billentsd a kockát úgy, hogy a teteje forduljon a kamera felé (az elülső oldal lefelé megy).'],
    ['Alsó oldal (D)','Billentsd vissza, majd tovább a másik irányba, hogy az alja nézzen a kamerába (az elülső oldal felfelé megy).'] ],
@@ -918,7 +918,7 @@ function draw(){
     ctx.strokeRect(p.x-hw,p.y-hw,p.pw,p.pw); ctx.beginPath(); ctx.arc(p.x,p.y,cell*0.08,0,7); ctx.fill(); ctx.stroke();
     if(s.glare){ glareN++; ctx.save(); ctx.strokeStyle='#fff'; ctx.setLineDash([lw*2,lw*2]); ctx.beginPath(); ctx.arc(p.x,p.y,cell*0.2,0,7); ctx.stroke(); ctx.restore(); } });
   $('glareNote').hidden=!glareN;
-  ctx.restore();
+  ctx.restore(); drawTurnHint();
 }
 var lastSamp=null;
 function drawAuto(){
@@ -932,7 +932,33 @@ function drawAuto(){
       if(s.glare){ glareN++; ctx.save(); ctx.strokeStyle='#fff'; ctx.setLineDash([lw*2,lw*2]); ctx.beginPath(); ctx.arc(p.x,p.y,r*2.2,0,7); ctx.stroke(); ctx.restore(); } });
     ctx.restore();
   }
-  $('glareNote').hidden=!glareN;
+  $('glareNote').hidden=!glareN; drawTurnHint();
+}
+/* Arrow on the live picture for the turn to the next face, so the faces come in the order the app expects.
+   Shown until the next face is being held still. 'L': the front moves to the left (the right face comes in),
+   'D': the top tips toward the camera, 'U': the bottom comes up. */
+var TURNS=[null,[['L',1]],[['L',1]],[['L',1]],[['L',1],['D',1]],[['U',2]]];
+function arrow(x0,y0,x1,y1,bx,by,w){
+  ctx.beginPath(); ctx.moveTo(x0,y0); ctx.quadraticCurveTo(bx,by,x1,y1); ctx.stroke();
+  var a=Math.atan2(y1-by,x1-bx), h=w*2.6; ctx.beginPath(); ctx.moveTo(x1+Math.cos(a)*h*0.6,y1+Math.sin(a)*h*0.6);
+  ctx.lineTo(x1+Math.cos(a+2.4)*h,y1+Math.sin(a+2.4)*h); ctx.lineTo(x1+Math.cos(a-2.4)*h,y1+Math.sin(a-2.4)*h); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+function drawTurnHint(){
+  if(mode!=='live' || isExample) return; var t=TURNS[scanIdx]; if(!t || scanned[scanIdx] || scanned.every(Boolean)) return;
+  if(scanMode==='auto' && armed && lastSamp && stableN>0) return;
+  var W=cv.width, H=cv.height, w=Math.max(4,W/70);
+  ctx.save(); ctx.lineCap='round'; ctx.lineJoin='round'; ctx.globalAlpha=0.9;
+  t.forEach(function(st,i){
+    var lab=(t.length>1? (i+1)+'. ' : '')+(st[1]>1? st[1]+'×' : '');
+    var draws=function(){ if(st[0]==='L') arrow(W*0.72,H*0.2,W*0.28,H*0.2,W*0.5,H*0.3,w);
+      else if(st[0]==='D') arrow(W*0.86,H*0.3,W*0.86,H*0.72,W*0.92,H*0.51,w);
+      else arrow(W*0.86,H*0.72,W*0.86,H*0.3,W*0.92,H*0.51,w); };
+    ctx.strokeStyle='rgba(0,0,0,.75)'; ctx.fillStyle='rgba(0,0,0,.75)'; ctx.lineWidth=w*2.2; draws();
+    ctx.strokeStyle='#fff'; ctx.fillStyle='#fff'; ctx.lineWidth=w; draws();
+    if(lab){ var lx= st[0]==='L'? W*0.5 : W*0.86, ly= st[0]==='L'? H*0.2-w*3 : H*0.51;
+      ctx.font='700 '+Math.round(w*4)+'px system-ui,sans-serif'; ctx.textAlign= st[0]==='L'?'center':'right'; ctx.textBaseline='middle';
+      ctx.lineWidth=w*1.2; ctx.strokeStyle='rgba(0,0,0,.8)'; ctx.strokeText(lab, st[0]==='L'?lx:lx-w*3, ly); ctx.fillStyle='#fff'; ctx.fillText(lab, st[0]==='L'?lx:lx-w*3, ly); }
+  });
+  ctx.restore();
 }
 /* live auto mode: capture by itself once the face holds still, and only for a new face.
    Stability is judged on the measured colors (Lab), not on the guessed color names: a sticker
