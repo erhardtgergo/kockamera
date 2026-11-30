@@ -969,7 +969,8 @@ var STR = {
   dupFace:function(n){ return 'Already captured: '+n+'. Turn to a new face.'; },
   inferred:function(n){ return n+' worked out from the other 5 faces, no need to scan it.'; },
   modeAuto:'Automatic', modeGrid:'Grid',
-  torchOn:'Flashlight on', torchOff:'Flashlight off', lowLight:'It is quite dark. Turn on the flashlight for better colors.',
+  stRefining:'Hold it a moment longer, checking the colors…',
+  torchOn:'Flashlight on', torchOff:'Flashlight off', lowLight:'It is quite dark. Turn on the flashlight for better colors.', lowLightNoTorch:'It is quite dark. More light gives better colors.', noTorch:'This phone or browser cannot switch on the flashlight here.',
   looksLike:function(n){return 'This looks like a different puzzle: '+n+'.';}, switchTo:function(n){return 'Switch to '+n;}, keepType:'No, keep it',
   stSearching:'Looking for the cube… Hold one face toward the camera.', stHold:function(p){return 'Face found. Hold still… '+p+'%';}, stCaptured:'Captured. Turn the cube to the next face.',
   stPhotoFound:'Face found. Tap the picture or press “Capture face”.', stNotFound:'The cube face was not found here. Try another angle or switch to Grid.',
@@ -1054,7 +1055,8 @@ var STR = {
   dupFace:function(n){ return 'Ez már megvan: '+n+'. Fordíts egy új oldalra.'; },
   inferred:function(n){ return n+' kiszámolva a másik 5 oldalból, nem kell beolvasni.'; },
   modeAuto:'Automatikus', modeGrid:'Rács',
-  torchOn:'Vaku be', torchOff:'Vaku ki', lowLight:'Elég sötét van. Kapcsold be a vakut a pontosabb színekért.',
+  stRefining:'Tartsd még egy pillanatig, pontosítom a színeket…',
+  torchOn:'Vaku be', torchOff:'Vaku ki', lowLight:'Elég sötét van. Kapcsold be a vakut a pontosabb színekért.', lowLightNoTorch:'Elég sötét van. Több fénynél pontosabbak a színek.', noTorch:'Ezen a telefonon vagy böngészőben nem tudom bekapcsolni a vakut.',
   looksLike:function(n){return 'Úgy látom, ez egy másik kirakó: '+n+'.';}, switchTo:function(n){return 'Váltás: '+n;}, keepType:'Nem, maradjon',
   stSearching:'Keresem a kockát… Fordítsd az egyik oldalát a kamera felé.', stHold:function(p){return 'Megvan az oldal. Tartsd mozdulatlanul… '+p+'%';}, stCaptured:'Rögzítve. Fordítsd a kockát a következő oldalra.',
   stPhotoFound:'Megvan az oldal. Koppints a képre, vagy nyomd meg az „Oldal rögzítése” gombot.', stNotFound:'Itt nem találom a kocka oldalát. Próbáld más szögből, vagy válts Rács módra.',
@@ -1170,7 +1172,7 @@ function hasOpp(){ return T_.palette==='cube' && (!isAuto() || AUTO.paired); }
 function opp(k){ return hasOpp()? k^1 : -1; }
 
 /* ---------- state ---------- */
-var doubt = {}, colors=[], raw=[], manual=[], scanned=[];
+var doubt = {}, weak={}, colors=[], raw=[], manual=[], scanned=[];
 var isExample = false, scanIdx = 0, brush = 0, camBlocked=false;
 var EXPECT=[];  /* how many stickers each color has, by solved face */
 var PIECE_OF={}, PIECES=[], FIXED=[], FIXED_PIECES=[], ROTS={};
@@ -1284,8 +1286,9 @@ function classifyAll(){
   }
   repairPieces(idx, labs, cent);
   if(isAuto()) learnPalette(idx, cent);
-  doubt={}; idx.forEach(function(i){ var c=colors[i], ds=cent.map(function(x){return d2(labs[i],x);}), other=1e18;
-    for(var k=0;k<NC;k++) if(k!==c) other=Math.min(other,ds[k]); if(ds[c]>0.45*other || raw[i].glare) doubt[i]=1; });
+  doubt={}; weak={}; idx.forEach(function(i){ var c=colors[i], ds=cent.map(function(x){return d2(labs[i],x);}), other=1e18;
+    for(var k=0;k<NC;k++) if(k!==c) other=Math.min(other,ds[k]); if(ds[c]>0.45*other || raw[i].glare) doubt[i]=1;
+    if(ds[c]>0.3*other) weak[i]=1; });
 }
 /* Starting centers for the learned colors: the previous ones (so color numbers stay put), then
    stickers far from every center fill the free slots. Until every face is in, a slot stays empty
@@ -1346,41 +1349,64 @@ var cv=$('stageCanvas'), ctx=cv.getContext('2d',{willReadFrequently:true});
 var video=null, stream=null, photo=null, mode=null; // 'live' | 'photo'
 var guide={cx:0.5, cy:0.5, s:0.62};
 function setSource(w,h){ var k=Math.min(1, 900/Math.max(w,h)); cv.width=Math.round(w*k); cv.height=Math.round(h*k); $('stage').style.aspectRatio=cv.width+'/'+cv.height; }
-function startCam(){
+function startCam(devId){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ camFail(); return; }
-  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960}},audio:false}).then(function(s){
-    stopCam(); stream=s; video=document.createElement('video'); video.playsInline=true; video.muted=true; video.srcObject=s;
-    video.onloadedmetadata=function(){ video.play(); setSource(video.videoWidth,video.videoHeight); mode='live'; $('stageEmpty').hidden=true; $('grabBtn').disabled=false; $('camNote').hidden=true; updTorch(); loop(); };
-  }).catch(function(){ camFail(); });
+  var saved=null; try{ saved=localStorage.getItem('lk-torchcam'); }catch(e){}
+  var v={width:{ideal:1280},height:{ideal:960}}; if(typeof devId==='string') v.deviceId={exact:devId}; else if(saved) v.deviceId={ideal:saved}; else v.facingMode={ideal:'environment'};
+  return navigator.mediaDevices.getUserMedia({video:v,audio:false}).then(function(s){ useStream(s); return s; }).catch(function(){ if(typeof devId!=='string') camFail(); });
+}
+function useStream(s){
+  stopCam(); stream=s; video=document.createElement('video'); video.playsInline=true; video.muted=true; video.srcObject=s;
+  video.onloadedmetadata=function(){ video.play(); setSource(video.videoWidth,video.videoHeight); var first=mode!=='live'; mode='live'; $('stageEmpty').hidden=true; $('grabBtn').disabled=false; $('camNote').hidden=true; updTorch(); setTimeout(updTorch,1000); if(first) loop(); };
 }
 /* all faces captured: the camera is no longer needed; when every sticker is clear, go straight to the solution */
 function endScan(){
-  if(mode==='live'){ stopCam(); mode=null; $('stageEmpty').hidden=false; $('grabBtn').disabled=true; setStatus(''); showGuess(null); }
-  var a=checkState(), nd=Object.keys(doubt).filter(function(i){ return !manual[i]; }).length;
-  if(a.status==='ok' && !nd){ showView('solve'); runSolve(); } else showView('check');
+  if(mode==='live'){ stopCam(); mode=null; $('stageEmpty').hidden=false; $('grabBtn').disabled=true; setStatus(''); showGuess(null); updTorch(); }
+  /* skip the check only when every sticker is far clearer than "not doubtful" */
+  var a=checkState(), nd=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i){ return !manual[i]; }).length;
+  if(a.status==='ok' && !nd){ showView('solve'); runSolve(); return; }
+  /* not clear enough to skip: when nothing is marked yet, mark the least clear ones to look at */
+  if(!Object.keys(doubt).some(function(i){ return !manual[i]; })) Object.keys(weak).forEach(function(i){ if(!manual[i]) doubt[i]=1; });
+  showView('check');
 }
 /* the phone's flashlight, where the browser can switch it */
 var torchOn=false, darkWarned=false, lastLumT=0;
 function torchTrack(){ var t=stream&&stream.getVideoTracks()[0]; if(!t||!t.getCapabilities) return null; try{ return t.getCapabilities().torch ? t : null; }catch(e){ return null; } }
-function setTorch(on){ var t=torchTrack(); if(!t) return; t.applyConstraints({advanced:[{torch:on}]}).then(function(){ torchOn=on; updTorch(); }).catch(function(){}); }
-function updTorch(){ var b=$('torchBtn'); b.hidden=!torchTrack(); b.textContent=T(torchOn?'torchOff':'torchOn'); b.setAttribute('aria-pressed',torchOn); }
-/* low light: average brightness of the frame */
-function lightTick(t){ if(t-lastLumT<1000 || !torchTrack() || torchOn) return; lastLumT=t;
+var IOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
+/* low light: average brightness of the frame; light up the flashlight button and say so once */
+function lightTick(t){ if(t-lastLumT<1000 || torchOn || !video) return; lastLumT=t;
   var W=40, H=30; small.width=W; small.height=H; sctx.drawImage(video,0,0,W,H); var d=sctx.getImageData(0,0,W,H).data, sum=0;
   for(var i=0;i<d.length;i+=4) sum+=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2];
-  var dark= sum/(W*H)<55; $('torchBtn').classList.toggle('primary',dark);
-  if(dark && !darkWarned){ darkWarned=true; toast(T('lowLight')); } }
-$('torchBtn').onclick=function(){ setTorch(!torchOn); };
+  var dark= sum/(W*H)<95; $('torchBtn').classList.toggle('primary',dark && !IOS);
+  if(dark && !darkWarned){ darkWarned=true; toast(T(IOS?'lowLightNoTorch':'lowLight')); } }
+function setTorch(on){ var t=torchTrack(); if(!t) return Promise.resolve(false);
+  return t.applyConstraints({advanced:[{torch:on}]}).then(function(){ torchOn=on; updTorch(); return true; }).catch(function(){ return false; }); }
+function updTorch(){ var b=$('torchBtn'); b.hidden= mode!=='live' || IOS; b.textContent=T(torchOn?'torchOff':'torchOn'); b.setAttribute('aria-pressed',torchOn); }
+/* phones with several rear cameras often hand out one without the light: try the others */
+function findTorchCam(){
+  var cur=stream&&stream.getVideoTracks()[0], curId=cur&&cur.getSettings? cur.getSettings().deviceId : null;
+  return navigator.mediaDevices.enumerateDevices().then(function(devs){
+    var ids=devs.filter(function(d){ return d.kind==='videoinput' && d.deviceId!==curId && !/front|user|elöl|selfie/i.test(d.label); }).map(function(d){ return d.deviceId; });
+    var i=0; function next(){ if(i>=ids.length) return false; var id=ids[i++];
+      return startCam(id).then(function(s){ var t=s&&s.getVideoTracks()[0], c=null; try{ c=t&&t.getCapabilities&&t.getCapabilities(); }catch(e){}
+        if(c&&c.torch){ try{ localStorage.setItem('lk-torchcam',id); }catch(e){} return true; } return next(); }); }
+    return next(); }).then(function(ok){ if(!ok && curId) return startCam(curId).then(function(){ return false; }); return ok; });
+}
+$('torchBtn').onclick=function(){
+  if(torchTrack()){ setTorch(!torchOn); return; }
+  var b=$('torchBtn'); b.disabled=true;
+  findTorchCam().then(function(ok){ b.disabled=false; if(ok) setTimeout(function(){ setTorch(true).then(function(r){ if(!r) toast(T('noTorch')); }); },400); else toast(T('noTorch')); })
+    .catch(function(){ b.disabled=false; toast(T('noTorch')); }); };
 function camFail(){ camBlocked=true; $('camBtn').classList.remove('primary'); $('photoBtn').classList.add('primary'); $('camBtn').hidden=true; $('camBtn2').hidden=true;
   $('emptyText').textContent=T('emptyBlocked'); var n=$('camNote'); n.hidden=false; n.textContent=T('camNote'); toast(T('camToast')); }
-function stopCam(){ torchOn=false; if($('torchBtn')) $('torchBtn').hidden=true; if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; } video=null; }
+function stopCam(){ torchOn=false; if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; } video=null; }
 function loadPhoto(file){
   if(!file) return; var url=URL.createObjectURL(file), img=new Image();
   img.onload=function(){ stopCam(); photo=img; mode='photo'; setSource(img.naturalWidth,img.naturalHeight); $('stageEmpty').hidden=true; $('grabBtn').disabled=false; draw(); autoTick(); };
   img.src=url;
 }
 ['photoIn','photoIn2','galleryIn'].forEach(function(id){ $(id).onchange=function(e){ loadPhoto(e.target.files[0]); e.target.value=''; }; });
-$('camBtn').onclick=startCam; $('camBtn2').onclick=startCam;
+$('camBtn').onclick=function(){ startCam(); }; $('camBtn2').onclick=function(){ startCam(); };
 $('guideSize').oninput=function(e){ guide.s=e.target.value/100; draw(); };
 
 /* Per face: sticker positions in units of the sticker pitch (for the tracker), and the extent of the face (for the grid). */
@@ -1527,14 +1553,29 @@ function sampLab(samp){ return samp.map(function(s){ return s? rgb2lab(s[0],s[1]
 /* how much the face moved: the second largest sticker change, so one glary sticker does not count */
 function labMove(a,b){ var m=[]; for(var i=0;i<a.length;i++){ if(!a[i]||!b[i]) continue; m.push(Math.sqrt(d2(a[i],b[i]))); } m.sort(function(x,y){return y-x;}); return m.length>1?m[1]:(m[0]||0); }
 function labChanged(a,b){ var n=0; for(var i=0;i<a.length;i++){ if(!a[i]||!b[i]) continue; if(Math.sqrt(d2(a[i],b[i]))>18) n++; } return n; }
+/* After a capture, while the same face is still held, keep sampling it: glare and noise move from
+   frame to frame, so the per-sticker median of many frames is steadier than the one captured frame. */
+var refine=null, finishAt=0;
+function startRefine(f, samp){ refine={f:f, buf:samp.map(function(s){ return s?[s]:[]; }), n:0}; }
+function addRefine(samp){ if(!refine) return; samp.forEach(function(s,k){ if(s && refine.buf[k].length<40) refine.buf[k].push(s); }); if(++refine.n%3===0) applyRefine(); }
+function applyRefine(){ if(!refine || refine.n<2) return; var cells=FCELLS[refine.f], changed=false;
+  refine.buf.forEach(function(arr,k){ var i=cells[k]; if(!arr.length || manual[i] || isHole(i)) return;
+    var clear=arr.filter(function(s){ return !s.glare && !isDark(s); }), use= clear.length>=2 ? clear : arr;
+    var med=[0,1,2].map(function(c){ var v=use.map(function(s){ return s[c]; }).sort(function(a,b){ return a-b; }); return v[v.length>>1]; });
+    med.glare= clear.length<2 && arr.some(function(s){ return s.glare; });
+    raw[i]=med; changed=true; });
+  if(changed){ var before=colors.join(); classifyAll(); if(colors.join()!==before){ invalidateSolution(); renderSteps(); if(!$('view-check').hidden) renderNet(); } } }
 function setStatus(t){ var el=$('scanStatus'); el.hidden=!t; el.textContent=t||''; }
 function autoTick(){
   if(scanMode!=='auto'){ setStatus(''); return; }
   if(mode==='photo'){ setStatus(lastSamp?T('stPhotoFound'):T('stNotFound')); return; }
+  if(finishAt && performance.now()>finishAt){ finishAt=0; applyRefine(); refine=null; endScan(); return; }
   /* a frame or two without the face (motion blur, glare) does not restart the countdown */
   if(!lastSamp){ if(++lostN>=3){ stableN=0; prevLab=null; armed=true; } if(lostN>=3) setStatus(T('stSearching')); return; }
   lostN=0;
   var L=sampLab(lastSamp);
+  if(!armed && refine && capturedLab && labChanged(L,capturedLab)<=1) addRefine(lastSamp);
+  if(finishAt){ setStatus(T('stRefining')); return; }
   if(!armed){ if(capturedLab && labChanged(L,capturedLab)>=Math.min(3,Math.ceil(L.length/3)) && performance.now()-capT>800) armed=true; else { stableN=0; prevLab=L; setStatus(T('stCaptured')); return; } }
   var mv= prevLab ? labMove(L,prevLab) : 99;
   stableN = mv<24 ? stableN+1 : (mv<40 ? Math.max(0,stableN-1) : 0); prevLab=L;
@@ -1543,7 +1584,7 @@ function autoTick(){
   if(stableN>=STABLE_NEED && !guess.shown && (scanned.some(Boolean) || guess.runs>=8 || (guess.runs>=3 && (guess.key===null || guess.key===ptype)))) grab(true);
 }
 var lastT=0;
-function loop(t){ if(mode!=='live'||!video) return; if(!t||t-lastT>80){ lastT=t||0; draw(); guessTick(t||0); lightTick(t||0); autoTick(); } requestAnimationFrame(loop); }
+function loop(t){ if(mode!=='live') return; if(video && video.readyState>=2 && (!t||t-lastT>80)){ lastT=t||0; draw(); guessTick(t||0); lightTick(t||0); autoTick(); } requestAnimationFrame(loop); }
 /* drag moves the grid; a short tap captures the face */
 (function(){ var drag=null;
   cv.addEventListener('pointerdown',function(e){ if(!mode) return; var b=cv.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,cx:guide.cx,cy:guide.cy,w:b.width,h:b.height,t:performance.now(),moved:0}; cv.setPointerCapture(e.pointerId); });
@@ -1602,16 +1643,19 @@ function grab(fromAuto){
   var samp=sampleCells(), f=curFace();
   if(!samp){ draw(); toast(T('notFound')); return; }
   if(scanMode==='auto'){ capturedLab=sampLab(samp); armed=false; capT=performance.now(); stableN=0; setStatus(T('stCaptured'));
-    if(fromAuto){ var dup=findDuplicate(samp); if(dup>=0){ draw(); toast(T('dupFace', stepName(dup))); return; } } }
+    if(fromAuto){ var dup=findDuplicate(samp); if(dup>=0){ refine=null; draw(); toast(T('dupFace', stepName(dup))); return; } } }
   if(isExample){ colors.fill(null); raw.fill(null); manual.fill(false); isExample=false; }
   samp.forEach(function(s,k){ if(!s) return; var i=FCELLS[f][k]; raw[i]=s; manual[i]=false; });
   scanned[scanIdx]=true; classifyAll(); draw();
+  if(mode==='live' && scanMode==='auto') startRefine(f, samp); else refine=null;
   var last=SCAN.length-1, done=scanIdx, inf=-1; applyCands(f);
   if(scanned.filter(Boolean).length===last){ inf=inferLastFace(); if(inf>=0) done=last; }
   var all=scanned.every(Boolean);
   toast(inf>=0? T('inferred', stepName(inf)) : all? T('allCaptured') : T('captured', stepName(scanIdx)));
   invalidateSolution();
-  if(all && done===last){ renderSteps(); endScan(); return; }
+  if(all && done===last){ renderSteps();
+    /* hold on to the last face for a moment more before closing the camera */
+    if(refine && inf<0){ finishAt=performance.now()+1500; setStatus(T('stRefining')); } else endScan(); return; }
   var nxt=scanned.indexOf(false); scanIdx = nxt>=0 ? nxt : Math.min(done+1,last);
   renderSteps();
 }
@@ -1837,7 +1881,7 @@ function analyze(){
 
 $('typeGuessYes').onclick=function(){ var k=guess.shown; if(k) setType(k); };
 $('typeGuessNo').onclick=function(){ if(guess.shown) guess.dismissed[guess.shown]=1; showGuess(null); };
-$('clearBtn').onclick=function(){ resetAuto(); doubt={}; colors.fill(null); raw.fill(null); manual.fill(false); scanned=SCAN.map(function(){ return false; }); isExample=false; scanIdx=0; invalidateSolution(); renderNet(); renderSteps(); };
+$('clearBtn').onclick=function(){ refine=null; finishAt=0; resetAuto(); doubt={}; colors.fill(null); raw.fill(null); manual.fill(false); scanned=SCAN.map(function(){ return false; }); isExample=false; scanIdx=0; invalidateSolution(); renderNet(); renderSteps(); };
 $('exampleBtn').onclick=function(){ loadExample(); renderNet(); renderSteps(); };
 function randomMoves(names,n){ var out=[], last=''; while(out.length<n){ var m=names[Math.floor(Math.random()*names.length)]; if(m[0]===last) continue; last=m[0]; out.push(m); } return out; }
 function loadExample(){ doubt={};
@@ -2026,7 +2070,7 @@ function renderTypes(){
   $('schemeRow').hidden= T_.palette!=='cube';
 }
 function setType(k){
-  ptype=k; guess.key=null; guess.n=0; guess.runs=0; showGuess(null); try{ localStorage.setItem('lk-type',k); }catch(e){}
+  ptype=k; refine=null; finishAt=0; guess.key=null; guess.n=0; guess.runs=0; showGuess(null); try{ localStorage.setItem('lk-type',k); }catch(e){}
   setupPuzzle(); solution=null; armed=true; stableN=0; prevLab=null; capturedLab=null;
   renderTypes(); applyStatic(); setPill(); loadExample(); renderSteps(); renderNet(); draw();
   if(needsCubejs() && !solverReady && !worker && !solverFailed) initSolver();
@@ -2053,7 +2097,7 @@ setupPuzzle(); renderTypes();
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet(); renderLegend();
 setTimeout(initSolver, 300);
-window.__vc={ kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
+window.__vc={ weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
   get colors(){return colors;}, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
   setColors:function(c){ colors=c.slice(); isExample=false; renderNet(); },
   inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN[k]; scanned=SCAN.map(function(){ return true; }); scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; },
