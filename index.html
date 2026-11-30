@@ -1349,11 +1349,26 @@ var cv=$('stageCanvas'), ctx=cv.getContext('2d',{willReadFrequently:true});
 var video=null, stream=null, photo=null, mode=null; // 'live' | 'photo'
 var guide={cx:0.5, cy:0.5, s:0.62};
 function setSource(w,h){ var k=Math.min(1, 900/Math.max(w,h)); cv.width=Math.round(w*k); cv.height=Math.round(h*k); $('stage').style.aspectRatio=cv.width+'/'+cv.height; }
-function startCam(devId){
+/* Open the main rear camera. Phones list several rear cameras (wide, ultra-wide, tele); the browser's
+   "environment" pick is not always the main one. Once the labels are readable (after the first
+   permission), take the rear camera with the lowest number ("camera2 0, facing back" on Android). */
+function pickMain(devs){
+  var back=devs.filter(function(d){ return d.kind==='videoinput' && /back|rear|environment|hátsó/i.test(d.label); });
+  if(!back.length) return null;
+  back.sort(function(x,y){ var num=function(d){ var m=d.label.replace(/camera2/i,'').match(/\d+/g); return m? +m[m.length-1] : 99; }, nx=num(x), ny=num(y); return nx-ny; });
+  return back[0].deviceId;
+}
+function startCam(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ camFail(); return; }
-  var saved=null; try{ saved=localStorage.getItem('lk-torchcam'); }catch(e){}
-  var v={width:{ideal:1280},height:{ideal:960}}; if(typeof devId==='string') v.deviceId={exact:devId}; else if(saved) v.deviceId={ideal:saved}; else v.facingMode={ideal:'environment'};
-  return navigator.mediaDevices.getUserMedia({video:v,audio:false}).then(function(s){ useStream(s); return s; }).catch(function(){ if(typeof devId!=='string') camFail(); });
+  var size={width:{ideal:1280},height:{ideal:960}};
+  function open(v){ return navigator.mediaDevices.getUserMedia({video:Object.assign(v,size),audio:false}); }
+  open({facingMode:{ideal:'environment'}}).then(function(s){
+    var cur=s.getVideoTracks()[0], curId=cur&&cur.getSettings? cur.getSettings().deviceId : null;
+    return navigator.mediaDevices.enumerateDevices().then(function(devs){ var main=pickMain(devs);
+      if(!main || main===curId) return s;
+      s.getTracks().forEach(function(t){ t.stop(); });
+      return open({deviceId:{exact:main}}).catch(function(){ return open({facingMode:{ideal:'environment'}}); }); }).catch(function(){ return s; });
+  }).then(function(s){ useStream(s); }).catch(function(){ camFail(); });
 }
 function useStream(s){
   stopCam(); stream=s; video=document.createElement('video'); video.playsInline=true; video.muted=true; video.srcObject=s;
@@ -1371,7 +1386,6 @@ function endScan(){
 }
 /* the phone's flashlight, where the browser can switch it */
 var torchOn=false, darkWarned=false, lastLumT=0;
-function torchTrack(){ var t=stream&&stream.getVideoTracks()[0]; if(!t||!t.getCapabilities) return null; try{ return t.getCapabilities().torch ? t : null; }catch(e){ return null; } }
 var IOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
 /* low light: average brightness of the frame; light up the flashlight button and say so once */
 function lightTick(t){ if(t-lastLumT<1000 || torchOn || !video) return; lastLumT=t;
@@ -1379,24 +1393,11 @@ function lightTick(t){ if(t-lastLumT<1000 || torchOn || !video) return; lastLumT
   for(var i=0;i<d.length;i+=4) sum+=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2];
   var dark= sum/(W*H)<95; $('torchBtn').classList.toggle('primary',dark && !IOS);
   if(dark && !darkWarned){ darkWarned=true; toast(T(IOS?'lowLightNoTorch':'lowLight')); } }
-function setTorch(on){ var t=torchTrack(); if(!t) return Promise.resolve(false);
-  return t.applyConstraints({advanced:[{torch:on}]}).then(function(){ torchOn=on; updTorch(); return true; }).catch(function(){ return false; }); }
+/* the flashlight belongs to the camera track: ask for it even when the browser does not list it */
+function setTorch(on){ var t=stream&&stream.getVideoTracks()[0]; if(!t) return Promise.resolve(false);
+  return t.applyConstraints({advanced:[{torch:on}]}).then(function(){ var st=t.getSettings?t.getSettings():{}; if(on && st.torch===false) return false; torchOn=on; updTorch(); return true; }).catch(function(){ return false; }); }
 function updTorch(){ var b=$('torchBtn'); b.hidden= mode!=='live' || IOS; b.textContent=T(torchOn?'torchOff':'torchOn'); b.setAttribute('aria-pressed',torchOn); }
-/* phones with several rear cameras often hand out one without the light: try the others */
-function findTorchCam(){
-  var cur=stream&&stream.getVideoTracks()[0], curId=cur&&cur.getSettings? cur.getSettings().deviceId : null;
-  return navigator.mediaDevices.enumerateDevices().then(function(devs){
-    var ids=devs.filter(function(d){ return d.kind==='videoinput' && d.deviceId!==curId && !/front|user|elöl|selfie/i.test(d.label); }).map(function(d){ return d.deviceId; });
-    var i=0; function next(){ if(i>=ids.length) return false; var id=ids[i++];
-      return startCam(id).then(function(s){ var t=s&&s.getVideoTracks()[0], c=null; try{ c=t&&t.getCapabilities&&t.getCapabilities(); }catch(e){}
-        if(c&&c.torch){ try{ localStorage.setItem('lk-torchcam',id); }catch(e){} return true; } return next(); }); }
-    return next(); }).then(function(ok){ if(!ok && curId) return startCam(curId).then(function(){ return false; }); return ok; });
-}
-$('torchBtn').onclick=function(){
-  if(torchTrack()){ setTorch(!torchOn); return; }
-  var b=$('torchBtn'); b.disabled=true;
-  findTorchCam().then(function(ok){ b.disabled=false; if(ok) setTimeout(function(){ setTorch(true).then(function(r){ if(!r) toast(T('noTorch')); }); },400); else toast(T('noTorch')); })
-    .catch(function(){ b.disabled=false; toast(T('noTorch')); }); };
+$('torchBtn').onclick=function(){ setTorch(!torchOn).then(function(ok){ if(!ok && !torchOn) toast(T('noTorch')); }); };
 function camFail(){ camBlocked=true; $('camBtn').classList.remove('primary'); $('photoBtn').classList.add('primary'); $('camBtn').hidden=true; $('camBtn2').hidden=true;
   $('emptyText').textContent=T('emptyBlocked'); var n=$('camNote'); n.hidden=false; n.textContent=T('camNote'); toast(T('camToast')); }
 function stopCam(){ torchOn=false; if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; } video=null; }
@@ -1406,7 +1407,7 @@ function loadPhoto(file){
   img.src=url;
 }
 ['photoIn','photoIn2','galleryIn'].forEach(function(id){ $(id).onchange=function(e){ loadPhoto(e.target.files[0]); e.target.value=''; }; });
-$('camBtn').onclick=function(){ startCam(); }; $('camBtn2').onclick=function(){ startCam(); };
+$('camBtn').onclick=startCam; $('camBtn2').onclick=startCam;
 $('guideSize').oninput=function(e){ guide.s=e.target.value/100; draw(); };
 
 /* Per face: sticker positions in units of the sticker pitch (for the tracker), and the extent of the face (for the grid). */
