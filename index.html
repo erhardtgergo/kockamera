@@ -969,6 +969,7 @@ var STR = {
   dupFace:function(n){ return 'Already captured: '+n+'. Turn to a new face.'; },
   inferred:function(n){ return n+' worked out from the other 5 faces, no need to scan it.'; },
   modeAuto:'Automatic', modeGrid:'Grid',
+  rulesOk:'The unclear stickers can only be one color each, by the rules of the cube. Checked.',
   stHoldUnclear:function(n){return 'Keep holding: '+n+(n===1?' sticker is':' stickers are')+' not clear yet…';},
   stRefining:'Hold it a moment longer, checking the colors…',
   torchOn:'Flashlight on', torchOff:'Flashlight off', lowLight:'It is quite dark. Turn on the flashlight for better colors.', lowLightNoTorch:'It is quite dark. More light gives better colors.', noTorch:'This phone or browser cannot switch on the flashlight here.',
@@ -1056,6 +1057,7 @@ var STR = {
   dupFace:function(n){ return 'Ez már megvan: '+n+'. Fordíts egy új oldalra.'; },
   inferred:function(n){ return n+' kiszámolva a másik 5 oldalból, nem kell beolvasni.'; },
   modeAuto:'Automatikus', modeGrid:'Rács',
+  rulesOk:'A bizonytalan matricák a kocka szabályai szerint csak egyféle színűek lehetnek, ezt ellenőriztem.',
   stHoldUnclear:function(n){return 'Tartsd még: '+n+' matrica színe még nem egyértelmű…';},
   stRefining:'Tartsd még egy pillanatig, pontosítom a színeket…',
   torchOn:'Vaku be', torchOff:'Vaku ki', lowLight:'Elég sötét van. Kapcsold be a vakut a pontosabb színekért.', lowLightNoTorch:'Elég sötét van. Több fénynél pontosabbak a színek.', noTorch:'Ezen a telefonon vagy böngészőben nem tudom bekapcsolni a vakut.',
@@ -1382,27 +1384,43 @@ function startCam(){
 }
 function useStream(s){
   stopCam(); stream=s; video=document.createElement('video'); video.playsInline=true; video.muted=true; video.srcObject=s;
-  video.onloadedmetadata=function(){ video.play(); setSource(video.videoWidth,video.videoHeight); var first=mode!=='live'; mode='live'; $('stageEmpty').hidden=true; $('grabBtn').disabled=false; $('camNote').hidden=true; updTorch(); setTimeout(updTorch,1000); if(first) loop(); };
+  video.onloadedmetadata=function(){ camT=performance.now(); darkN=0; video.play(); setSource(video.videoWidth,video.videoHeight); var first=mode!=='live'; mode='live'; $('stageEmpty').hidden=true; $('grabBtn').disabled=false; $('camNote').hidden=true; updTorch(); setTimeout(updTorch,1000); if(first) loop(); };
 }
 /* all faces captured: the camera is no longer needed; when every sticker is clear, go straight to the solution */
+/* An unclear sticker is settled when the cube allows no other color there: swapping it with any
+   sticker of a color it could also be (keeps the color counts) makes the scan invalid. */
+function confirmByRules(){
+  var list=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i,k,arr){ return arr.indexOf(i)===k && !manual[i] && raw[i]; }).map(Number);
+  if(!list.length || list.length>4 || T_.solver!=='vc') return false;   /* other puzzles need a full search per try: too slow */
+  for(var a=0;a<list.length;a++){ var i=list[a], ci=colors[i], lab=rgb2lab(raw[i][0],raw[i][1],raw[i][2]);
+    var alts=REF_LAB.map(function(r,c){ return [c, r[0]<FAR? d2(lab,r) : 1e18]; }).filter(function(x){ return x[0]!==ci; }).sort(function(x,y){ return x[1]-y[1]; }).slice(0,2);
+    for(var b=0;b<alts.length;b++){ var c=alts[b][0];
+      for(var j=0;j<NS;j++){ if(colors[j]!==c || manual[j]) continue;
+        colors[i]=c; colors[j]=ci; var ok=currentAnalysis().status==='ok'; colors[i]=ci; colors[j]=c;
+        if(ok) return false; } } }
+  list.forEach(function(i){ delete doubt[i]; delete weak[i]; }); solveCache={}; return true;
+}
 function endScan(){
   if(mode==='live'){ stopCam(); mode=null; $('stageEmpty').hidden=false; $('grabBtn').disabled=true; setStatus(''); showGuess(null); updTorch(); }
   /* skip the check only when every sticker is far clearer than "not doubtful" */
   var a=checkState(), nd=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i){ return !manual[i]; }).length;
+  if(a.status==='ok' && nd && confirmByRules()){ toast(T('rulesOk')); nd=0; }
   if(a.status==='ok' && !nd){ showView('solve'); runSolve(); return; }
   /* not clear enough to skip: when nothing is marked yet, mark the least clear ones to look at */
   if(!Object.keys(doubt).some(function(i){ return !manual[i]; })) Object.keys(weak).forEach(function(i){ if(!manual[i]) doubt[i]=1; });
   showView('check');
 }
 /* the phone's flashlight, where the browser can switch it */
-var torchOn=false, darkWarned=false, lastLumT=0;
+var torchOn=false, darkWarned=false, lastLumT=0, darkN=0, camT=0;
 var IOS=/iPhone|iPad|iPod/.test(navigator.userAgent);
 /* low light: average brightness of the frame; light up the flashlight button and say so once */
 function lightTick(t){ if(t-lastLumT<1000 || torchOn || !video) return; lastLumT=t;
   var W=40, H=30; small.width=W; small.height=H; sctx.drawImage(video,0,0,W,H); var d=sctx.getImageData(0,0,W,H).data, sum=0;
   for(var i=0;i<d.length;i+=4) sum+=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2];
   var dark= sum/(W*H)<95; $('torchBtn').classList.toggle('primary',dark && !IOS);
-  if(dark && !darkWarned){ darkWarned=true; toast(T(IOS?'lowLightNoTorch':'lowLight')); } }
+  darkN= dark? darkN+1 : 0;
+  /* the camera needs a few seconds to set its exposure: warn only when it stays dark */
+  if(dark && darkN>=3 && performance.now()-camT>3000 && !darkWarned){ darkWarned=true; toast(T(IOS?'lowLightNoTorch':'lowLight')); } }
 /* the flashlight belongs to the camera track: ask for it even when the browser does not list it */
 function setTorch(on){ var t=stream&&stream.getVideoTracks()[0]; if(!t) return Promise.resolve(false);
   return t.applyConstraints({advanced:[{torch:on}]}).then(function(){ var st=t.getSettings?t.getSettings():{}; if(on && st.torch===false) return false; torchOn=on; updTorch(); return true; }).catch(function(){ return false; }); }
@@ -2123,7 +2141,7 @@ setupPuzzle(); renderTypes();
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet(); renderLegend();
 setTimeout(initSolver, 300);
-window.__vc={ weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
+window.__vc={ confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules(); return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
   get colors(){return colors;}, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
   setColors:function(c){ colors=c.slice(); isExample=false; renderNet(); },
   inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN[k]; scanned=SCAN.map(function(){ return true; }); scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; },
