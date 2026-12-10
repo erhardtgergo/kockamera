@@ -969,6 +969,7 @@ var STR = {
   dupFace:function(n){ return 'Already captured: '+n+'. Turn to a new face.'; },
   inferred:function(n){ return n+' worked out from the other 5 faces, no need to scan it.'; },
   modeAuto:'Automatic', modeGrid:'Grid',
+  rulesSome:function(n){return n+' unclear sticker'+(n===1?' is':'s are')+' settled by the rules of the cube. Please check the rest.';},
   rulesOk:'The unclear stickers can only be one color each, by the rules of the cube. Checked.',
   stHoldUnclear:function(n){return 'Keep holding: '+n+(n===1?' sticker is':' stickers are')+' not clear yet…';},
   stRefining:'Hold it a moment longer, checking the colors…',
@@ -1057,6 +1058,7 @@ var STR = {
   dupFace:function(n){ return 'Ez már megvan: '+n+'. Fordíts egy új oldalra.'; },
   inferred:function(n){ return n+' kiszámolva a másik 5 oldalból, nem kell beolvasni.'; },
   modeAuto:'Automatikus', modeGrid:'Rács',
+  rulesSome:function(n){return n+' bizonytalan matricát a kocka szabályai alapján tisztáztam. A többit nézd meg.';},
   rulesOk:'A bizonytalan matricák a kocka szabályai szerint csak egyféle színűek lehetnek, ezt ellenőriztem.',
   stHoldUnclear:function(n){return 'Tartsd még: '+n+' matrica színe még nem egyértelmű…';},
   stRefining:'Tartsd még egy pillanatig, pontosítom a színeket…',
@@ -1299,9 +1301,15 @@ function classifyAll(){
   }
   repairPieces(idx, labs, cent);
   if(isAuto()) learnPalette(idx, cent);
-  doubt={}; weak={}; idx.forEach(function(i){ var c=colors[i], ds=cent.map(function(x){return d2(labs[i],x);}), other=1e18;
-    for(var k=0;k<NC;k++) if(k!==c) other=Math.min(other,ds[k]); if(ds[c]>0.45*other || raw[i].glare) doubt[i]=1;
-    if(ds[c]>0.3*other) weak[i]=1; });
+  /* how sure: distance to its own color against the nearest other color, each measured in that
+     color's own spread (two close colors that are each very consistent are still told apart) */
+  var FL=[16,9,9], sig=cent.map(function(m,c){ var v=[0,0,0], n=0; idx.forEach(function(i){ if(colors[i]!==c||raw[i].glare) return; n++; for(var q=0;q<3;q++){ var d=labs[i][q]-m[q]; v[q]+=d*d; } });
+    return v.map(function(x,q){ return Math.max(FL[q], n>1? x/(n-1) : 100); }); });
+  var dz=function(x,c){ var m=cent[c], e=0; for(var q=0;q<3;q++){ var d=x[q]-m[q]; e+=d*d/sig[c][q]; } return e; };
+  doubt={}; weak={}; idx.forEach(function(i){ var c=colors[i], own=dz(labs[i],c), other=1e18;
+    for(var k=0;k<NC;k++) if(k!==c && cent[k][0]<FAR) other=Math.min(other,dz(labs[i],k));
+    if(own>0.45*other || own>36 || raw[i].glare) doubt[i]=1;
+    if(own>0.3*other || own>25) weak[i]=1; });
 }
 /* Starting centers for the learned colors: the previous ones (so color numbers stay put), then
    stickers far from every center fill the free slots. Until every face is in, a slot stays empty
@@ -1392,20 +1400,22 @@ function useStream(s){
    sticker of a color it could also be (keeps the color counts) makes the scan invalid. */
 function confirmByRules(){
   var list=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i,k,arr){ return arr.indexOf(i)===k && !manual[i] && raw[i]; }).map(Number);
-  if(!list.length || list.length>4 || T_.solver!=='vc') return false;   /* other puzzles need a full search per try: too slow */
-  for(var a=0;a<list.length;a++){ var i=list[a], ci=colors[i], lab=rgb2lab(raw[i][0],raw[i][1],raw[i][2]);
+  if(!list.length || list.length>24 || T_.solver!=='vc') return 0;   /* other puzzles need a full search per try: too slow */
+  var cleared=0;
+  list.forEach(function(i){ var ci=colors[i], lab=rgb2lab(raw[i][0],raw[i][1],raw[i][2]), other=false;
     var alts=REF_LAB.map(function(r,c){ return [c, r[0]<FAR? d2(lab,r) : 1e18]; }).filter(function(x){ return x[0]!==ci; }).sort(function(x,y){ return x[1]-y[1]; }).slice(0,2);
-    for(var b=0;b<alts.length;b++){ var c=alts[b][0];
-      for(var j=0;j<NS;j++){ if(colors[j]!==c || manual[j]) continue;
-        colors[i]=c; colors[j]=ci; var ok=currentAnalysis().status==='ok'; colors[i]=ci; colors[j]=c;
-        if(ok) return false; } } }
-  list.forEach(function(i){ delete doubt[i]; delete weak[i]; }); solveCache={}; return true;
+    for(var b=0;b<alts.length && !other;b++){ var c=alts[b][0];
+      for(var j=0;j<NS && !other;j++){ if(colors[j]!==c || manual[j]) continue;
+        colors[i]=c; colors[j]=ci; other=currentAnalysis().status==='ok'; colors[i]=ci; colors[j]=c; } }
+    if(!other){ delete doubt[i]; delete weak[i]; cleared++; } });
+  if(cleared) solveCache={};
+  return cleared;
 }
 function endScan(){
   if(mode==='live'){ stopCam(); mode=null; $('stageEmpty').hidden=false; $('grabBtn').disabled=true; setStatus(''); showGuess(null); updTorch(); }
   /* skip the check only when every sticker is far clearer than "not doubtful" */
   var a=checkState(), nd=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i){ return !manual[i]; }).length;
-  if(a.status==='ok' && nd && confirmByRules()){ toast(T('rulesOk')); nd=0; }
+  if(a.status==='ok' && nd){ var cl=confirmByRules(); if(cl){ nd=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i){ return !manual[i]; }).length; toast(nd? T('rulesSome',cl) : T('rulesOk')); } }
   if(a.status==='ok' && !nd){ showView('solve'); runSolve(); return; }
   /* not clear enough to skip: when nothing is marked yet, mark the least clear ones to look at */
   if(!Object.keys(doubt).some(function(i){ return !manual[i]; })) Object.keys(weak).forEach(function(i){ if(!manual[i]) doubt[i]=1; });
@@ -1638,6 +1648,8 @@ function autoTick(){
   /* the first face waits until the puzzle type has been checked a few times */
   if(guess.shown || !(scanned.some(Boolean) || guess.runs>=8 || (guess.runs>=3 && (guess.key===null || guess.key===ptype)))) return;
   /* held still: keep sampling while some sticker is unclear (glare moves from frame to frame), up to 2.5 s */
+  /* a different face slid in while holding: start over */
+  if(pre && labChanged(L, sampLab(medianSamp(pre.buf)))>=2){ pre=null; stableN=0; return; }
   if(!pre) pre={t:performance.now(), buf:[]};
   pre.buf.push(lastSamp); var med=medianSamp(pre.buf), nd=countUnclear(med);
   if((nd===0 && pre.buf.length>=3) || performance.now()-pre.t>2500){ pre=null; grab(true, med); return; }
@@ -2157,7 +2169,7 @@ setupPuzzle(); renderTypes();
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet(); renderLegend();
 setTimeout(initSolver, 300);
-window.__vc={ confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules(); return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
+window.__vc={ confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules()>0; return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
   get colors(){return colors;}, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
   setColors:function(c){ colors=c.slice(); isExample=false; renderNet(); },
   inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN[k]; scanned=SCAN.map(function(){ return true; }); scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; },
