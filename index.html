@@ -969,6 +969,7 @@ var STR = {
   dupFace:function(n){ return 'Already captured: '+n+'. Turn to a new face.'; },
   inferred:function(n){ return n+' worked out from the other 5 faces, no need to scan it.'; },
   modeAuto:'Automatic', modeGrid:'Grid',
+  stHoldUnclear:function(n){return 'Keep holding: '+n+(n===1?' sticker is':' stickers are')+' not clear yet…';},
   stRefining:'Hold it a moment longer, checking the colors…',
   torchOn:'Flashlight on', torchOff:'Flashlight off', lowLight:'It is quite dark. Turn on the flashlight for better colors.', lowLightNoTorch:'It is quite dark. More light gives better colors.', noTorch:'This phone or browser cannot switch on the flashlight here.',
   looksLike:function(n){return 'This looks like a different puzzle: '+n+'.';}, switchTo:function(n){return 'Switch to '+n;}, keepType:'No, keep it',
@@ -1055,6 +1056,7 @@ var STR = {
   dupFace:function(n){ return 'Ez már megvan: '+n+'. Fordíts egy új oldalra.'; },
   inferred:function(n){ return n+' kiszámolva a másik 5 oldalból, nem kell beolvasni.'; },
   modeAuto:'Automatikus', modeGrid:'Rács',
+  stHoldUnclear:function(n){return 'Tartsd még: '+n+' matrica színe még nem egyértelmű…';},
   stRefining:'Tartsd még egy pillanatig, pontosítom a színeket…',
   torchOn:'Vaku be', torchOff:'Vaku ki', lowLight:'Elég sötét van. Kapcsold be a vakut a pontosabb színekért.', lowLightNoTorch:'Elég sötét van. Több fénynél pontosabbak a színek.', noTorch:'Ezen a telefonon vagy böngészőben nem tudom bekapcsolni a vakut.',
   looksLike:function(n){return 'Úgy látom, ez egy másik kirakó: '+n+'.';}, switchTo:function(n){return 'Váltás: '+n;}, keepType:'Nem, maradjon',
@@ -1270,6 +1272,14 @@ function classifyAll(){
   }
   }
   assign();
+  /* every face is in: the colors learned face by face may have merged two similar colors early on;
+     also cluster from scratch and keep whichever fits the stickers better */
+  if(isAuto() && !AUTO.paired && scanned.every(Boolean) && AUTO.cent){
+    var sse=function(){ var e=0; idx.forEach(function(i){ if(!raw[i].glare && colors[i]!=null) e+=d2(labs[i],cent[colors[i]]); }); return e; };
+    var keep={cent:cent, cols:idx.map(function(i){ return colors[i]; }), e:sse()}, oldC=AUTO.cent;
+    AUTO.cent=null; cent=autoSeeds(idx, labs); AUTO.cent=oldC; assign();
+    if(sse()>=keep.e){ cent=keep.cent; idx.forEach(function(i,k){ colors[i]=keep.cols[k]; }); }
+  }
   /* learned colors on a cube: once every face is in, find the opposite pairs (two colors that never
      share a piece) and number them 0/1, 2/3, 4/5 so the opposite-color and handedness rules apply */
   if(isAuto() && T_.palette==='cube' && NC===6 && !AUTO.paired && scanned.every(Boolean)){
@@ -1549,7 +1559,7 @@ function drawTurnHint(){
    Stability is judged on the measured colors (Lab), not on the guessed color names: a sticker
    whose color sits between two names flickered and the face was never captured, which shifted
    every later face into the wrong slot. */
-var stableN=0, prevLab=null, capturedLab=null, STABLE_NEED=5, armed=true, lostN=0, capT=0;
+var stableN=0, prevLab=null, capturedLab=null, STABLE_NEED=7, armed=true, lostN=0, capT=0;
 function sampLab(samp){ return samp.map(function(s){ return s? rgb2lab(s[0],s[1],s[2]) : null; }); }
 /* how much the face moved: the second largest sticker change, so one glary sticker does not count */
 function labMove(a,b){ var m=[]; for(var i=0;i<a.length;i++){ if(!a[i]||!b[i]) continue; m.push(Math.sqrt(d2(a[i],b[i]))); } m.sort(function(x,y){return y-x;}); return m.length>1?m[1]:(m[0]||0); }
@@ -1567,6 +1577,16 @@ function applyRefine(){ if(!refine || refine.n<2) return; var cells=FCELLS[refin
     raw[i]=med; changed=true; });
   if(changed){ var before=colors.join(); classifyAll(); if(colors.join()!==before){ invalidateSolution(); renderSteps(); if(!$('view-check').hidden) renderNet(); } } }
 function setStatus(t){ var el=$('scanStatus'); el.hidden=!t; el.textContent=t||''; }
+var pre=null;
+function medianSamp(buf){ return buf[0].map(function(_,k){ var arr=buf.map(function(b){ return b[k]; }).filter(Boolean); if(!arr.length) return null;
+  var clear=arr.filter(function(x){ return !x.glare; }), use= clear.length? clear : arr;
+  var m=[0,1,2].map(function(c){ var v=use.map(function(x){ return x[c]; }).sort(function(a,b){ return a-b; }); return v[v.length>>1]; });
+  m.glare=!clear.length; return m; }); }
+/* stickers whose color is not clearly one of the colors known so far (a new, unseen color counts as clear) */
+function countUnclear(samp){ if(isAuto() && !AUTO.cent) return samp.filter(function(x){ return x && x.glare; }).length;
+  var n=0; samp.forEach(function(x){ if(!x || isDark(x)) return; if(x.glare){ n++; return; }
+    var lab=rgb2lab(x[0],x[1],x[2]), ds=REF_LAB.filter(function(r){ return r[0]<FAR; }).map(function(r){ return d2(lab,r); }).sort(function(a,b){ return a-b; });
+    if(ds.length<2 || ds[0]>400) return; if(ds[0]>0.45*ds[1]) n++; }); return n; }
 function autoTick(){
   if(scanMode!=='auto'){ setStatus(''); return; }
   if(mode==='photo'){ setStatus(lastSamp?T('stPhotoFound'):T('stNotFound')); return; }
@@ -1580,9 +1600,14 @@ function autoTick(){
   if(!armed){ if(capturedLab && labChanged(L,capturedLab)>=Math.min(3,Math.ceil(L.length/3)) && performance.now()-capT>800) armed=true; else { stableN=0; prevLab=L; setStatus(T('stCaptured')); return; } }
   var mv= prevLab ? labMove(L,prevLab) : 99;
   stableN = mv<24 ? stableN+1 : (mv<40 ? Math.max(0,stableN-1) : 0); prevLab=L;
-  setStatus(T('stHold', Math.min(100,Math.round(stableN/STABLE_NEED*100))));
+  if(stableN<STABLE_NEED){ pre=null; setStatus(T('stHold', Math.min(100,Math.round(stableN/STABLE_NEED*100)))); return; }
   /* the first face waits until the puzzle type has been checked a few times */
-  if(stableN>=STABLE_NEED && !guess.shown && (scanned.some(Boolean) || guess.runs>=8 || (guess.runs>=3 && (guess.key===null || guess.key===ptype)))) grab(true);
+  if(guess.shown || !(scanned.some(Boolean) || guess.runs>=8 || (guess.runs>=3 && (guess.key===null || guess.key===ptype)))) return;
+  /* held still: keep sampling while some sticker is unclear (glare moves from frame to frame), up to 2.5 s */
+  if(!pre) pre={t:performance.now(), buf:[]};
+  pre.buf.push(lastSamp); var med=medianSamp(pre.buf), nd=countUnclear(med);
+  if((nd===0 && pre.buf.length>=3) || performance.now()-pre.t>2500){ pre=null; grab(true, med); return; }
+  setStatus(nd? T('stHoldUnclear', nd) : T('stHold', 100));
 }
 var lastT=0;
 function loop(t){ if(mode!=='live') return; if(video && video.readyState>=2 && (!t||t-lastT>80)){ lastT=t||0; draw(); guessTick(t||0); lightTick(t||0); autoTick(); } requestAnimationFrame(loop); }
@@ -1608,7 +1633,7 @@ function findDuplicate(samp){
         var rw=raw[i]; if(!rw) continue; n++;
         if(Math.sqrt(d2(L[k],rgb2lab(rw[0],rw[1],rw[2])))<22) hitL++;
         var c=colors[i]; if(Pc[k]!=null && (Pc[k]===c || Pc[k]===prelim(rw))) hitP++; }
-      if(n>=Math.min(6,samp.length) && n>=3 && (hitL>=n-1 || hitP>=n-1)) return j; } }
+      if(n>=Math.min(6,samp.length) && n>=3 && (hitL>=n-1 || hitP>=n-1 || (n>=6 && (hitL>=n-2 || hitP>=n-2)))) return j; } }
   return -1;
 }
 /* Void cube: with 5 faces known, the 6th follows. Every piece is unique, has no same or opposite colors,
@@ -1638,10 +1663,10 @@ function inferLastFace(){
   scanned[k]=true; return k;
 }
 function stepName(k){ return T(T_.steps)[k][0]; }
-function grab(fromAuto){
+function grab(fromAuto, given){
   if(!mode || !drawFrame()) return;
-  if(scanMode==='auto') det=detectNow();
-  var samp=sampleCells(), f=curFace();
+  if(scanMode==='auto' && !given) det=detectNow();
+  var samp=given||sampleCells(), f=curFace();
   if(!samp){ draw(); toast(T('notFound')); return; }
   if(scanMode==='auto'){ capturedLab=sampLab(samp); armed=false; capT=performance.now(); stableN=0; setStatus(T('stCaptured'));
     if(fromAuto){ var dup=findDuplicate(samp); if(dup>=0){ refine=null; draw(); toast(T('dupFace', stepName(dup))); return; } } }
@@ -2071,7 +2096,7 @@ function renderTypes(){
   $('schemeRow').hidden= T_.palette!=='cube';
 }
 function setType(k){
-  ptype=k; refine=null; finishAt=0; guess.key=null; guess.n=0; guess.runs=0; showGuess(null); try{ localStorage.setItem('lk-type',k); }catch(e){}
+  ptype=k; refine=null; finishAt=0; pre=null; guess.key=null; guess.n=0; guess.runs=0; showGuess(null); try{ localStorage.setItem('lk-type',k); }catch(e){}
   setupPuzzle(); solution=null; armed=true; stableN=0; prevLab=null; capturedLab=null;
   renderTypes(); applyStatic(); setPill(); loadExample(); renderSteps(); renderNet(); draw();
   if(needsCubejs() && !solverReady && !worker && !solverFailed) initSolver();
