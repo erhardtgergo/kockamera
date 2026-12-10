@@ -239,6 +239,7 @@ button.cell.erase{background:var(--surface-2)}
         <button class="btn primary" id="solveBtn" data-t="solve"></button>
         <button class="btn" id="exampleBtn" data-t="newExample"></button>
         <button class="btn" id="clearBtn" data-t="clear"></button>
+        <button class="btn" id="diagBtn" data-t="diag"></button>
       </div>
     </div>
   </section>
@@ -982,7 +983,7 @@ var STR = {
   exampleBanner:'This is an example scramble. Scan your own cube on the Scan tab, or paint the stickers here by hand.',
   fixTitle:'Fix colors and find faults',
   fixHint:'Pick a color, then tap a wrong sticker. The numbers show how many stickers each color has now. If a piece fell out, mark its place empty with <b>?</b>.',
-  solve:'Find solution', newExample:'New example scramble', clear:'Clear', computing:'Computing…',
+  solve:'Find solution', newExample:'New example scramble', clear:'Clear', diag:'Copy diagnostics', diagDone:'Diagnostics copied. Paste them into the chat.', computing:'Computing…',
   empty:'empty', emptyAria:'Empty place (missing piece)', unknown:'unknown', centerAria:function(f){return f+' face center (hole)';}, cellAria:function(f,k,c){return f+' face, cell '+k+': '+c;},
   stOk:'The scan is valid and the cube can be solved.',
   stIncomplete:function(n){return n+' sticker colors are still missing. Scan the missing faces or paint them by hand.';},
@@ -1071,7 +1072,7 @@ var STR = {
   exampleBanner:'Ez egy példa keverés. A saját kockádat a Beolvasás fülön olvashatod be, vagy itt kézzel is kiszínezheted.',
   fixTitle:'Színek javítása és hibakereső',
   fixHint:'Válassz színt, majd koppints a rossz matricára. A számok mutatják, most hány matrica van az egyes színekből. Ha egy darab kiesett, a helyét jelöld üresnek a <b>?</b> gombbal.',
-  solve:'Megoldás keresése', newExample:'Új példa keverés', clear:'Törlés', computing:'Számolás…',
+  solve:'Megoldás keresése', newExample:'Új példa keverés', clear:'Törlés', diag:'Diagnosztika másolása', diagDone:'Kimásoltam a diagnosztikát. Illeszd be a csetbe.', computing:'Számolás…',
   empty:'üres', emptyAria:'Üres hely (hiányzó darab)', unknown:'ismeretlen', centerAria:function(f){return f+' oldal közepe (lyuk)';}, cellAria:function(f,k,c){return f+' oldal '+k+'. mező: '+c;},
   stOk:'A beolvasás rendben van, a kocka megoldható.',
   stIncomplete:function(n){return 'Még '+n+' matrica színe hiányzik. Olvasd be a hiányzó oldalakat, vagy színezd ki kézzel.';},
@@ -1953,6 +1954,13 @@ function analyze(){
 
 $('typeGuessYes').onclick=function(){ var k=guess.shown; if(k) setType(k); };
 $('typeGuessNo').onclick=function(){ if(guess.shown) guess.dismissed[guess.shown]=1; showGuess(null); };
+/* everything needed to replay the color decisions: what each sticker measured and what it became */
+function diagText(){ var faces=P.faces.map(function(f,fi){ return {face:f.name, cells:f.cells.map(function(i){ var r=raw[i];
+    return r? [r[0],r[1],r[2], r.glare?1:0, colors[i]==null?-1:colors[i], doubt[i]?1:0, manual[i]?1:0] : null; })}; });
+  return 'KOCKAMERA-DIAG '+JSON.stringify({v:1, type:ptype, scheme:scheme, ua:navigator.userAgent.slice(0,80), pal:COLORS.map(function(c){ return c.hex; }), faces:faces}); }
+$('diagBtn').onclick=function(){ var t=diagText(), done=function(){ toast(T('diagDone')); };
+  var fallback=function(){ var ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select(); try{ document.execCommand('copy'); }catch(e){} ta.remove(); done(); };
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback); else fallback(); };
 $('clearBtn').onclick=function(){ refine=null; finishAt=0; resetAuto(); doubt={}; colors.fill(null); raw.fill(null); manual.fill(false); scanned=SCAN.map(function(){ return false; }); isExample=false; scanIdx=0; invalidateSolution(); renderNet(); renderSteps(); };
 $('exampleBtn').onclick=function(){ loadExample(); renderNet(); renderSteps(); };
 function randomMoves(names,n){ var out=[], last=''; while(out.length<n){ var m=names[Math.floor(Math.random()*names.length)]; if(m[0]===last) continue; last=m[0]; out.push(m); } return out; }
@@ -2169,7 +2177,7 @@ setupPuzzle(); renderTypes();
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet(); renderLegend();
 setTimeout(initSolver, 300);
-window.__vc={ confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules()>0; return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
+window.__vc={ diagText:function(){ return diagText(); }, confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules()>0; return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
   get colors(){return colors;}, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
   setColors:function(c){ colors=c.slice(); isExample=false; renderNet(); },
   inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN[k]; scanned=SCAN.map(function(){ return true; }); scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; },
