@@ -971,6 +971,7 @@ var STR = {
   inferred:function(n){ return n+' worked out from the other 5 faces, no need to scan it.'; },
   modeAuto:'Automatic', modeGrid:'Grid',
   rulesSome:function(n){return n+' unclear sticker'+(n===1?' is':'s are')+' settled by the rules of the cube. Please check the rest.';},
+  orientFixed:'A face was turned differently than the arrow showed. I worked out the right placement from the colors.',
   rulesOk:'The unclear stickers can only be one color each, by the rules of the cube. Checked.',
   stHoldUnclear:function(n){return 'Keep holding: '+n+(n===1?' sticker is':' stickers are')+' not clear yet…';},
   stRefining:'Hold it a moment longer, checking the colors…',
@@ -1060,6 +1061,7 @@ var STR = {
   inferred:function(n){ return n+' kiszámolva a másik 5 oldalból, nem kell beolvasni.'; },
   modeAuto:'Automatikus', modeGrid:'Rács',
   rulesSome:function(n){return n+' bizonytalan matricát a kocka szabályai alapján tisztáztam. A többit nézd meg.';},
+  orientFixed:'Egy oldalt máshogy fordítottál, mint a nyíl mutatta. A színekből kiszámoltam a helyes elhelyezést.',
   rulesOk:'A bizonytalan matricák a kocka szabályai szerint csak egyféle színűek lehetnek, ezt ellenőriztem.',
   stHoldUnclear:function(n){return 'Tartsd még: '+n+' matrica színe még nem egyértelmű…';},
   stRefining:'Tartsd még egy pillanatig, pontosítom a színeket…',
@@ -1412,8 +1414,36 @@ function confirmByRules(){
   if(cleared) solveCache={};
   return cleared;
 }
+/* The cube may be turned the other way to a face than the arrow shows (e.g. tipped bottom-up
+   instead of top-down), so a face lands in the wrong slot or turned. When the scan is impossible,
+   try U/D and R/L swapped and every turn of U and D, and keep a version that is a valid cube. */
+function fixOrientation(){
+  if(T_.solver!=='vc' || P.faces.some(function(f){ return f.cells.length!==9; }) || manual.some(Boolean)) return false;
+  /* valid pieces already: any fault left is a real one on the cube (the fault finder handles it) */
+  var idV=pieceViolations(); if(!idV || currentAnalysis().status==='ok') return false;
+  for(var h=0;h<NS;h++) if(!isHole(h) && !raw[h]) return false;   /* a face filled in by inference has no measurements to move */
+  var base=raw.slice(), F=P.faces.map(function(f){ return f.cells; }), idN=Object.keys(doubt).length;
+  function rot(k){ var r=[6,3,0,7,4,1,8,5,2], m=[0,1,2,3,4,5,6,7,8]; for(var i=0;i<k;i++) m=m.map(function(x){ return r[x]; }); return m; }
+  function build(sw,sr,a,b){ var pm=[sw?3:0, sr?4:1, 2, sw?0:3, sr?1:4, 5], rs=[a,0,0,b,0,0], out=base.slice();
+    F.forEach(function(cells,fi){ var src=F[pm[fi]], r=rot(rs[fi]); cells.forEach(function(i,k){ out[cells[r[k]]]=base[src[k]]; }); }); return out; }
+  function run(r){ raw=r; resetAuto(); colors.fill(null); classifyAll(); }
+  /* the right placement makes every piece possible with the fewest unclear stickers (a wrong one can
+     still pass the rules, but only by forcing many stickers into colors they do not look like) */
+  var best=null;
+  for(var sw=0;sw<2;sw++) for(var sr=0;sr<2;sr++) for(var a=0;a<4;a++) for(var b=0;b<4;b++){
+    if(!sw&&!sr&&!a&&!b) continue;
+    var r=build(sw,sr,a,b); run(r);
+    if(pieceViolations()) continue;
+    var st=currentAnalysis().status; if(st==='pieces'||st==='counts'||st==='incomplete') continue;
+    var nd=Object.keys(doubt).length+(st==='ok'?0:0.5); if(!best || nd<best.nd) best={r:r, nd:nd};
+  }
+  if(best && best.nd>Math.min(8, idN*0.5)) best=null;   /* only a clearly better fit */
+  run(best? best.r : base); solveCache={};
+  return !!best;
+}
 function endScan(){
   if(mode==='live'){ stopCam(); mode=null; $('stageEmpty').hidden=false; $('grabBtn').disabled=true; setStatus(''); showGuess(null); updTorch(); }
+  if(fixOrientation()) toast(T('orientFixed'));
   /* skip the check only when every sticker is far clearer than "not doubtful" */
   var a=checkState(), nd=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i){ return !manual[i]; }).length;
   if(a.status==='ok' && nd){ var cl=confirmByRules(); if(cl){ nd=Object.keys(doubt).concat(Object.keys(weak)).filter(function(i){ return !manual[i]; }).length; toast(nd? T('rulesSome',cl) : T('rulesOk')); } }
@@ -2177,7 +2207,9 @@ setupPuzzle(); renderTypes();
 applyStatic(); setPill(); setMode(scanMode);
 loadExample(); renderSteps(); renderNet(); renderLegend();
 setTimeout(initSolver, 300);
-window.__vc={ diagText:function(){ return diagText(); }, confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules()>0; return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
+window.__vc={ loadDiag:function(d){ setType(d.type); if(d.scheme!==scheme) setScheme(d.scheme); resetAuto(); doubt={}; colors.fill(null); raw.fill(null); manual.fill(false); isExample=false;
+    d.faces.forEach(function(F){ var fi=P.faces.findIndex(function(f){ return f.name===F.face; }); F.cells.forEach(function(c,k){ if(!c) return; var r=[c[0],c[1],c[2]]; if(c[3]) r.glare=true; raw[P.faces[fi].cells[k]]=r; }); });
+    scanned=SCAN.map(function(){ return true; }); classifyAll(); var fx=d.noFix? false : fixOrientation(); var a=currentAnalysis(); return {colors:colors.slice(), doubt:Object.keys(doubt).map(Number), status:a.status, fixed:fx, raw:raw.map(function(r){ return r&&[r[0],r[1],r[2]]; })}; }, diagText:function(){ return diagText(); }, confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules()>0; return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
   get colors(){return colors;}, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
   setColors:function(c){ colors=c.slice(); isExample=false; renderNet(); },
   inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN[k]; scanned=SCAN.map(function(){ return true; }); scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; },
