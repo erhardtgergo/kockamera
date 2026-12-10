@@ -107,8 +107,8 @@ button.cell.center{background:transparent;cursor:default;box-shadow:inset 0 0 0 
 button.cell.doubt{outline:2px dashed var(--warn);outline-offset:-1px}
 button.cell.manual{box-shadow:inset 0 0 0 2px rgba(0,0,0,.55)}
 .netwrap{padding-bottom:18px}
-.palette{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
-.swatch{border:2px solid transparent;border-radius:10px;padding:6px 2px;background:var(--surface-2);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;font:600 .72rem var(--f-body);color:var(--ink)}
+.palette{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:4px}
+.swatch{min-width:0;overflow-wrap:anywhere;text-align:center;border:2px solid transparent;border-radius:10px;padding:6px 2px;background:var(--surface-2);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;font:600 .72rem var(--f-body);color:var(--ink)}
 .swatch b{width:26px;height:26px;border-radius:6px;display:block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
 .swatch[aria-pressed="true"]{border-color:var(--accent)}
 .swatch .cnt{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
