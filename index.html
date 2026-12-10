@@ -953,14 +953,14 @@ var STR = {
    ['Right face (R)','Turn the cube about the vertical axis so the face that was on the right of the picture now faces the camera (the arrow on the picture shows it). Keep the top on top.'],
    ['Back face (B)','Another quarter turn in the same direction. Follow the arrow on the picture.'],
    ['Left face (L)','One more quarter turn in the same direction.'],
-   ['Up face (U)','Turn on until the front faces the camera again, then tip the top toward the camera (the front goes down).'],
-   ['Down face (D)','Tip it back, then on the other way so the bottom faces the camera (the front goes up).'] ],
+   ['Up face (U)','From here, just tip the top toward the camera (the left face goes down). Follow the arrow.'],
+   ['Down face (D)','Tip it on by a half turn the way the arrow shows, so the bottom faces the camera.'] ],
   scanFloppy:[ ['Front side (F)','Hold the 3×3×1 flat, big faces up and down, with one narrow side toward the camera. This is the front. Keep the same big face on top.'],
    ['Right side (R)','Turn it about the vertical axis so the side on the right of the picture comes toward the camera (follow the arrow).'],
    ['Back side (B)','Another quarter turn in the same direction.'],
    ['Left side (L)','One more quarter turn in the same direction.'],
-   ['Top face (U)','Turn on until the front faces the camera again, then tip the top toward the camera (the front goes down).'],
-   ['Bottom face (D)','Tip it back, then on the other way so the bottom faces the camera (the front goes up).'] ],
+   ['Top face (U)','From here, just tip the top toward the camera (the left side goes down). Follow the arrow.'],
+   ['Bottom face (D)','Tip it on by a half turn the way the arrow shows, so the bottom faces the camera.'] ],
   scanPyra:[ ['Front face (F)','Stand the pyramid on a face with one corner up, and turn one face toward the camera. This is the front. Keep the same corner on top.'],
    ['Right face (R)','Turn it about the vertical axis so the face on the right of the picture comes toward the camera (follow the arrow).'],
    ['Left face (L)','One more turn in the same direction.'],
@@ -1041,14 +1041,14 @@ var STR = {
    ['Jobb oldal (R)','Forgasd el a kockát függőleges tengely körül úgy, hogy a képen eddig jobbra lévő oldal kerüljön szembe a kamerával (a képen nyíl mutatja). A teteje maradjon felül.'],
    ['Hátsó oldal (B)','Forgasd tovább ugyanabba az irányba, egy negyed fordulattal. Kövesd a képen a nyilat.'],
    ['Bal oldal (L)','Még egy negyed fordulat ugyanabba az irányba.'],
-   ['Felső oldal (U)','Forgasd tovább, amíg az elülső oldal újra a kamera felé néz. Ezután billentsd a kockát úgy, hogy a teteje forduljon a kamera felé (az elülső oldal lefelé megy).'],
-   ['Alsó oldal (D)','Billentsd vissza, majd tovább a másik irányba, hogy az alja nézzen a kamerába (az elülső oldal felfelé megy).'] ],
+   ['Felső oldal (U)','Innen csak billentsd a kockát úgy, hogy a teteje forduljon a kamera felé (a bal oldal lefelé megy). Kövesd a nyilat.'],
+   ['Alsó oldal (D)','Billentsd tovább egy fél fordulattal a nyíl szerint, hogy az alja nézzen a kamerába.'] ],
   scanFloppy:[ ['Elülső oldal (F)','Tartsd a 3×3×1-es kirakót laposan, a nagy lapjai legyenek fent és lent, és az egyik keskeny oldala nézzen a kamera felé. Ez lesz az elülső oldal. Végig ugyanaz a nagy lap legyen felül.'],
    ['Jobb oldal (R)','Forgasd el függőleges tengely körül úgy, hogy a képen jobbra lévő oldal kerüljön szembe a kamerával (kövesd a nyilat).'],
    ['Hátsó oldal (B)','Forgasd tovább ugyanabba az irányba, egy negyed fordulattal.'],
    ['Bal oldal (L)','Még egy negyed fordulat ugyanabba az irányba.'],
-   ['Felső lap (U)','Forgasd tovább, amíg az elülső oldal újra a kamera felé néz. Ezután billentsd úgy, hogy a teteje forduljon a kamera felé (az elülső oldal lefelé megy).'],
-   ['Alsó lap (D)','Billentsd vissza, majd tovább a másik irányba, hogy az alja nézzen a kamerába (az elülső oldal felfelé megy).'] ],
+   ['Felső lap (U)','Innen csak billentsd úgy, hogy a teteje forduljon a kamera felé (a bal oldal lefelé megy). Kövesd a nyilat.'],
+   ['Alsó lap (D)','Billentsd tovább egy fél fordulattal a nyíl szerint, hogy az alja nézzen a kamerába.'] ],
   scanPyra:[ ['Elülső lap (F)','Állítsd a piramist egy lapjára, egyik csúcsa felfelé nézzen, és fordítsd az egyik lapját a kamera felé. Ez lesz az elülső lap. Végig ugyanaz a csúcs legyen felül.'],
    ['Jobb lap (R)','Forgasd el függőleges tengely körül úgy, hogy a képen jobbra lévő lap kerüljön szembe a kamerával (kövesd a nyilat).'],
    ['Bal lap (L)','Még egy fordulat ugyanabba az irányba.'],
@@ -1130,7 +1130,8 @@ function applyStatic(){
 
 /* ---------- puzzle types ---------- */
 var CUBE_SCAN=[2,1,5,4,0,3];          /* F R B L U D, faces in U R F D L B order */
-var CUBE_TURNS=[null,[['L',1]],[['L',1]],[['L',1]],[['L',1],['D',1]],[['U',2]]];
+/* turns between scans: F, then R, B, L by turning the cube to the left, then tip it toward you for U, then flip it for D */
+var CUBE_TURNS=[null,[['L',1]],[['L',1]],[['L',1]],[['D',1]],[['U',2]]];
 var PT = {
   void:   { make:function(){ return PZ.cuboid('void',[3,3,3]); }, hole:true, palette:'cube', solver:'vc', scan:CUBE_SCAN, turns:CUBE_TURNS, steps:'scan' },
   c333:   { make:function(){ return PZ.cuboid('c333',[3,3,3]); }, palette:'cube', solver:'vc', scan:CUBE_SCAN, turns:CUBE_TURNS, steps:'scan' },
@@ -1442,17 +1443,32 @@ $('guideSize').oninput=function(e){ guide.s=e.target.value/100; draw(); };
 var GRIDS={};
 /* sticker centers of one face in units of the sticker pitch, as the tracker wants them */
 function faceGrid(Pz, fi, hole){
-  var cells=Pz.faces[fi].cells, pts=cells.map(function(i){ return Pz.st[i].uv; }), pitch=1e9;
+  var tr= Pz===P ? function(q){ return seenXY(fi,q); } : function(q){ return q; };
+  var cells=Pz.faces[fi].cells, pts=cells.map(function(i){ return tr(Pz.st[i].uv); }), pitch=1e9;
   pts.forEach(function(a,x){ pts.forEach(function(b,y){ if(x<y) pitch=Math.min(pitch, Math.hypot(a[0]-b[0],a[1]-b[1])); }); });
-  var xs=[], ys=[]; cells.forEach(function(i){ Pz.st[i].poly2.forEach(function(q){ xs.push(q[0]); ys.push(q[1]); }); });
+  var xs=[], ys=[]; cells.forEach(function(i){ Pz.st[i].poly2.forEach(function(q){ q=tr(q); xs.push(q[0]); ys.push(q[1]); }); });
   var ext={x0:Math.min.apply(null,xs), x1:Math.max.apply(null,xs), y0:Math.min.apply(null,ys), y1:Math.max.apply(null,ys)};
   var mid= hole && cells.length===9 ? cells[4] : -1, grid=[];
-  cells.forEach(function(i,k){ if(i===mid) return; var u=Pz.st[i].uv;
+  cells.forEach(function(i,k){ if(i===mid) return; var u=tr(Pz.st[i].uv);
     var corner= hole && Math.abs(u[0])>0.5 && Math.abs(u[1])>0.5;
     grid.push({cell:k, gx:u[0]/pitch, gy:u[1]/pitch, corner:corner}); });
   return {grid:grid, pitch:pitch, ext:ext};
 }
-function buildGrids(){ GRIDS={}; P.faces.forEach(function(f,fi){ GRIDS[fi]=faceGrid(P,fi,T_.hole); }); }
+/* How each face appears on screen when scanned in this order: follow the turns the arrows ask for
+   and see which way is up. The stored sticker order stays as it is; only the on-screen layout changes. */
+var VIEW={};
+function computeView(){ VIEW={}; if(P.kind!=='cuboid') return;
+  var A={L:[[0,1,0],-Math.PI/2], R:[[0,1,0],Math.PI/2], D:[[1,0,0],Math.PI/2], U:[[1,0,0],-Math.PI/2]}, ops=[];
+  var axes=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  SCAN.forEach(function(fi,k){ (T_.turns[k]||[]).forEach(function(t){ for(var n=0;n<t[1];n++) ops.push(A[t[0]]); });
+    var Q=function(v){ ops.forEach(function(o){ v=PZ.rot(v,o[0],o[1]); }); return v; };
+    var up=axes.filter(function(a){ return Math.abs(Q(a)[1]-1)<1e-6; })[0], f=P.faces[fi];
+    if(up && PZ.dot(up,f.n)===0 && PZ.dot(up,f.up)<0.999) VIEW[fi]={up:up, right:PZ.cross(up,f.n)}; });
+}
+/* a point in a face's stored 2D frame, as it appears on screen while scanning */
+function seenXY(fi,p){ var V=VIEW[fi]; if(!V) return p; var f=P.faces[fi], d=PZ.sub(PZ.mul(f.right,p[0]),PZ.mul(f.up,p[1]));
+  return [PZ.dot(d,V.right), -PZ.dot(d,V.up)]; }
+function buildGrids(){ computeView(); GRIDS={}; P.faces.forEach(function(f,fi){ GRIDS[fi]=faceGrid(P,fi,T_.hole); }); }
 /* ---------- which puzzle is in front of the camera ---------- */
 var KINDS=null, guess={key:null, n:0, runs:0, shown:null, dismissed:{}}, lastGuessT=0;
 function kinds(){ if(KINDS) return KINDS;
@@ -1484,7 +1500,7 @@ function gbox(){ var G=GRIDS[curFace()], e=G.ext, w=e.x1-e.x0, h=e.y1-e.y0, side
   var cx=guide.cx*cv.width, cy=guide.cy*cv.height; return {k:k, cx:cx-(e.x0+e.x1)/2*k, cy:cy-(e.y0+e.y1)/2*k, side:side, w:w*k, h:h*k, ox:cx-w*k/2, oy:cy-h*k/2}; }
 /* Sample points. Corner stickers on rounded void cubes are cut by the circle inscribed in the face,
    so corner samples sit pulled in toward the face center; edge samples sit slightly outward, away from the hole. */
-function gridPoint(i,g){ var s=P.st[i], u=s.uv, G=GRIDS[curFace()], k=1, pw=G.pitch*0.42;
+function gridPoint(i,g){ var s=P.st[i], u=seenXY(curFace(),s.uv), G=GRIDS[curFace()], k=1, pw=G.pitch*0.42;
   if(T_.hole){ var corner=Math.abs(u[0])>0.5&&Math.abs(u[1])>0.5; k= corner? 0.8 : 1.06; pw= corner? 0.34 : 0.42; }
   else if(P.kind==='pyraminx') pw=G.pitch*0.32;
   return {x:g.cx+u[0]*k*g.k, y:g.cy+u[1]*k*g.k, pw:pw*g.k}; }
@@ -1528,7 +1544,7 @@ function draw(){
   if(scanMode==='auto') return drawAuto();
   var samp=sampleCells(), g=gbox(), cells=FCELLS[curFace()], lw=Math.max(2,cv.width/300), glareN=0, G=GRIDS[curFace()];
   ctx.save(); ctx.lineWidth=lw; ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.shadowColor='rgba(0,0,0,.6)'; ctx.shadowBlur=4;
-  cells.forEach(function(i){ var q=P.st[i].poly2; ctx.beginPath(); q.forEach(function(v,j){ var x=g.cx+v[0]*g.k, y=g.cy+v[1]*g.k; j?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.closePath();
+  cells.forEach(function(i){ var q=P.st[i].poly2.map(function(v){ return seenXY(curFace(),v); }); ctx.beginPath(); q.forEach(function(v,j){ var x=g.cx+v[0]*g.k, y=g.cy+v[1]*g.k; j?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.closePath();
     if(isHole(i)){ ctx.save(); ctx.setLineDash([lw*3,lw*3]); ctx.strokeStyle='rgba(255,255,255,.6)'; ctx.beginPath(); ctx.arc(g.cx,g.cy,g.k*0.5,0,7); ctx.stroke(); ctx.restore(); } else ctx.stroke(); });
   if(T_.hole){ ctx.setLineDash([lw*3,lw*3]); ctx.strokeStyle='rgba(255,255,255,.6)'; ctx.beginPath(); ctx.arc(g.cx,g.cy,g.side/2,0,7); ctx.stroke(); ctx.setLineDash([]); }
   ctx.shadowBlur=0;
@@ -1717,7 +1733,7 @@ function faceSVG(f, size, opts){
   FCELLS[f].forEach(function(i,k){
     var el;
     if(isHole(i)){ el=document.createElementNS(SVGNS,'circle'); el.setAttribute('cx',0); el.setAttribute('cy',0); el.setAttribute('r',0.32); el.setAttribute('class','hole'); svg.appendChild(el); return; }
-    el=document.createElementNS(SVGNS,'polygon'); el.setAttribute('points',P.st[i].poly2.map(function(q){ return q.join(','); }).join(' '));
+    el=document.createElementNS(SVGNS,'polygon'); el.setAttribute('points',P.st[i].poly2.map(function(q){ return (opts.mini? seenXY(f,q) : q).join(','); }).join(' '));
     var c=colors[i], cls='cell';
     if(c==null||(opts.mini&&isExample)) cls+=' unknown'; else el.style.fill=COLORS[c].hex;
     if(!opts.mini){ if(manual[i]) cls+=' manual'; else if(doubt[i]) cls+=' doubt'; if(hlCells.indexOf(i)>=0) cls+=' hl'; }
