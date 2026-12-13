@@ -1051,48 +1051,60 @@ var MX = (function(){
     return {twist:tw%3, flip:fl%2}; }
 
   /* ---- reading a scan ----
-     stk: for every cubie place, the colors seen on its tetrahedron faces {k: color}. Returns the
-     candidate placements, or why the colors cannot be this puzzle. */
-  function read(stk){
-    /* face colors from the centers: a face's color is on all three centers around it */
+     stk[s][d]: what is seen on cubie place s in diagonal direction DIRS[d]: a color, -1 for bare plastic,
+     undefined when not seen. While the puzzle has its pyramid shape only the four face directions carry
+     stickers (opt.tet: pieces can only sit in shape-keeping turns). Scrambled, any piece can sit any way. */
+  var DIRS=[]; [-1,1].forEach(function(x){ [-1,1].forEach(function(y){ [-1,1].forEach(function(z){ DIRS.push([x,y,z]); }); }); });
+  function dIdx(v){ for(var k=0;k<8;k++) if(eq(DIRS[k],v)) return k; return -1; }
+  function isCorner(p){ var t=kind(p); return t==='fc'||t==='tip'; }
+  /* directions a cubie place shows to the outside: those pointing out along one of its outer axes */
+  function visibleDirs(p){ return DIRS.map(function(m,d){ return d; }).filter(function(d){ var m=DIRS[d]; for(var a=0;a<3;a++) if(p[a]!==0 && m[a]===p[a]) return true; return false; }); }
+  /* home stickers of cubie h: tetrahedron face index and its direction */
+  function homeStickers(h){ return facesOf(h).map(function(k){ return {k:k, d:NN[k]}; }); }
+  function read(stk, opt){ opt=opt||{};
     var fcol=[];
     for(var k=0;k<4;k++){ var common=null;
-      CUB.forEach(function(p,s){ if(kind(p)!=='center' || facesOf(p).indexOf(k)<0) return; var cs=Object.keys(stk[s]).map(function(q){ return stk[s][q]; });
+      CUB.forEach(function(p,s){ if(kind(p)!=='center' || facesOf(p).indexOf(k)<0) return;
+        var cs=Object.keys(stk[s]).map(function(q){ return stk[s][q]; }).filter(function(c){ return c!=null && c>=0; }).filter(function(c,i,arr){ return arr.indexOf(c)===i; });
         common= common===null ? cs : common.filter(function(c){ return cs.indexOf(c)>=0; }); });
       if(!common || common.length!==1) return {err:'pieces'}; fcol[k]=common[0]; }
     if(new Set(fcol).size!==4) return {err:'pieces'};
-    var cand=[];
-    for(var s=0;s<26;s++){ var p=CUB[s], t=kind(p), list=[];
-      CUB.forEach(function(h,i){ if(kind(h)!==t) return; if(t==='center' && i!==s) return;
-        TET.forEach(function(A){ if(!eq(mv(A,h),p)) return;
-          var ok=facesOf(p).every(function(k){ var kh=nIdx(mv(tr(A),NN[k])); return facesOf(h).indexOf(kh)>=0 && fcol[kh]===stk[s][k]; });
-          if(ok) list.push({i:i, A:A}); }); });
-      if(!list.length) return {err:'pieces', slot:s};
+    var cand=[], rots= opt.tet ? TET : ROT;
+    for(var s=0;s<26;s++){ var p=CUB[s], vis=visibleDirs(p), list=[], bestBad=1e9;
+      CUB.forEach(function(h,i){ var kh=kind(h), kp=kind(p);
+        if(kp==='center' ? i!==s : (isCorner(p)? !isCorner(h) : kh!=='edge')) return;
+        rots.forEach(function(A){ if(!eq(mv(A,h),p)) return;
+          var want={}, inward=false; homeStickers(h).forEach(function(st){ var d=dIdx(mv(A,st.d)); if(vis.indexOf(d)<0) inward=true; want[d]=fcol[st.k]; });
+          if(inward) return;
+          var bad=0; vis.forEach(function(d){ var o=stk[s][d]; if(o===undefined) return; var w= want[d]===undefined ? -1 : want[d]; if(o!==w) bad++; });
+          if(bad<bestBad){ bestBad=bad; list=[]; } if(bad===bestBad) list.push({i:i, A:A}); }); });
+      if(!list.length || bestBad>(opt.tol||0)) return {err:'pieces', slot:s};
       cand[s]=list; }
     return {fcol:fcol, cand:cand};
   }
   /* every way to place the pieces that a real puzzle could be in (up to `limit`), as cube states */
   function placements(rd, limit){
-    var cand=rd.cand, base=new Array(26), used={}, free=[], R=new Array(26);
+    var cand=rd.cand, used={}, free=[], R=new Array(26), twistable=[];
     for(var s=0;s<26;s++){ var t=kind(CUB[s]);
       if(t==='edge'){ free.push(s); continue; }
-      if(t==='fc'){ var c0=cand[s][0]; if(used[c0.i]) return {err:'pieces'}; used[c0.i]=1; R[c0.i]=c0.A; base[s]=cand[s]; continue; }
-      if(cand[s].length!==1 || used[cand[s][0].i]) return {err:'pieces'}; used[cand[s][0].i]=1; R[cand[s][0].i]=cand[s][0].A; }
-    /* corner order must be even: centers are only ever half turned while the shape is whole */
-    var cornerPerm=[], cs=CUB.map(function(p,i){ return i; }).filter(function(i){ var t=kind(CUB[i]); return t==='fc'||t==='tip'; });
-    var fcs=cs.filter(function(i){ return kind(CUB[i])==='fc'; });
-    fcs.forEach(function(s){ R[cand[s][0].i]=cand[s][0].A; });
-    var at0=slotsOf(R.map(function(A){ return A||I; }));
-    cs.forEach(function(s){ cornerPerm.push(cs.indexOf(at0[s])); });
-    if(parity(cornerPerm)) return {err:'unsolvable'};
+      var hs=cand[s].map(function(c){ return c.i; }).filter(function(x,j,arr){ return arr.indexOf(x)===j; });
+      if(hs.length!==1 || used[hs[0]]) return {err:'pieces'};
+      used[hs[0]]=1; R[hs[0]]=cand[s][0].A; if(cand[s].length>1) twistable.push(s); }
+    var cs=CUB.map(function(p,i){ return i; }).filter(function(i){ return isCorner(CUB[i]); });
+    var at0=slotsOf(R.map(function(A){ return A||I; })), cpar=parity(cs.map(function(s){ return cs.indexOf(at0[s]); }));
+    /* each quarter turn swaps corners and turns one center a quarter: the two must agree */
+    var ct=centerTurns(R.map(function(A){ return A||I; })), csum=0; FL.split('').forEach(function(F){ csum+=ct[F]; });
+    if(cpar!==csum%2) return {err:'unsolvable'};
     var out=[], es=CUB.map(function(p,i){ return i; }).filter(function(i){ return kind(CUB[i])==='edge'; });
     (function rec(k){ if(out.length>=limit) return;
       if(k===free.length){
         var RR=R.slice(), at=slotsOf(RR), ep=es.map(function(s){ return es.indexOf(at[s]); });
-        if(parity(ep)) return;
+        if(parity(ep)!==cpar) return;
         var tf=twistFlip(RR); if(tf.flip) return;
-        /* the middle pieces' turn cannot be seen: turn one of them so the twist adds up */
-        if(tf.twist){ var fi=fcs[0], c=cand[fi]; for(var q=0;q<c.length;q++){ var R2=RR.slice(); R2[c[q].i]=c[q].A; if(!twistFlip(R2).twist){ RR=R2; break; } } }
+        /* a single-sticker corner can be turned about its own corner without any visible change */
+        if(tf.twist){ for(var z=0;z<twistable.length && twistFlip(RR).twist;z++){ var c=cand[twistable[z]], base=RR[c[0].i];
+          for(var q=0;q<c.length;q++){ RR[c[q].i]=c[q].A; if(!twistFlip(RR).twist) break; } if(twistFlip(RR).twist) RR[c[0].i]=base; } }
+        if(twistFlip(RR).twist) return;
         out.push(RR); return; }
       var s=free[k]; cand[s].forEach(function(c){ if(used[c.i]) return; used[c.i]=1; R[c.i]=c.A; rec(k+1); used[c.i]=0; R[c.i]=undefined; }); })(0);
     if(!out.length) return {err:'flip'};
@@ -1102,23 +1114,16 @@ var MX = (function(){
   function centerTurns(R){ var o={}; FL.split('').forEach(function(F){ var i=cIdx(AX[F]), A=R[i];
     for(var q=0;q<4;q++) if(eq(mv(A,[1,1,1]),mv(axisRot(AX[F],q),[1,1,1]))) o[F]=q; }); return o; }
   /* even center turns left after a cube solution: undo with half-turn fixes (table built offline) */
-  var FIX2={}, FIXODD={};
-  function setFixes(even,odd){ FIX2=even||{}; FIXODD=odd||{}; }
-  function fixFor(res){ var key=FL.split('').map(function(F){ return (4-res[F])%4; }).join('');
-    if(key==='000000') return [];
-    if(FIX2[key]) return FIX2[key].split(' ');
-    if(FIXODD[key]) return FIXODD[key].split(' ');
-    /* split into two table entries */
-    var best=null;
-    Object.keys(FIX2).concat(Object.keys(FIXODD)).forEach(function(a){ var b=key.split('').map(function(c,j){ return String((+c - +a[j] + 4)%4); }).join('');
-      var sb= b==='000000' ? '' : (FIX2[b]||FIXODD[b]); if(sb==null) return; var sa=FIX2[a]||FIXODD[a], seq=(sa+' '+sb).trim().split(' ');
-      if(!best||seq.length<best.length) best=seq; });
-    if(best) return best;
-    /* three entries (only half turns left) */
-    var keys=Object.keys(FIX2);
-    keys.forEach(function(a){ keys.forEach(function(b){ var c=key.split('').map(function(x,j){ return String((+x - +a[j] - +b[j] + 8)%4); }).join(''); if(!FIX2[c]) return;
-      var seq=(FIX2[a]+' '+FIX2[b]+' '+FIX2[c]).split(' '); if(!best||seq.length<best.length) best=seq; }); });
-    return best; }
+  /* Center turns left after a cube solution are undone with move lists that leave every piece in place
+     (table found offline). Any mix of center turns is a sum of a few of them: the shortest sum for every
+     mix is worked out once (breadth-first over the 4096 mixes). */
+  var FIXT=null;
+  function setFixes(even,odd){ var E={}, k; for(k in even) E[k]=even[k].split(' '); for(k in odd) E[k]=odd[k].split(' ');
+    var keys=Object.keys(E), best={'000000':[]}, frontier=['000000'];
+    while(frontier.length){ var next=[]; frontier.forEach(function(a){ keys.forEach(function(kk){ var c=a.split('').map(function(x,j){ return String((+x + +kk[j])%4); }).join('');
+        var seq=best[a].concat(E[kk]); if(!best[c] || best[c].length>seq.length){ best[c]=seq; next.push(c); } }); }); frontier=next; }
+    FIXT=best; }
+  function fixFor(res){ var key=FL.split('').map(function(F){ return (4-res[F])%4; }).join(''); return FIXT && FIXT[key] ? FIXT[key].slice() : null; }
   /* tidy a move list: merge turns of the same face next to each other */
   function simplify(seq){ var out=[];
     seq.forEach(function(m){ var q= m.length>1 ? (m[1]==="'"?3:2) : 1; var last=out[out.length-1];
@@ -1146,7 +1151,13 @@ var MX = (function(){
   /* colors seen on every tetrahedron face of every cubie place, for a face coloring fcol */
   function stickers(R, fcol){ var at=slotsOf(R), out=[];
     CUB.forEach(function(p,s){ var i=at[s], o={}; facesOf(p).forEach(function(k){ o[k]=fcol[nIdx(mv(tr(R[i]),NN[k]))]; }); out[s]=o; }); return out; }
-  return {CUB:CUB, NN:NN, kind:kind, facesOf:facesOf, cIdx:cIdx, read:read, placements:placements, faceletString:faceletString, applyMove:applyMove, applyMoves:applyMoves,
+  /* what each cubie place shows in every outward diagonal direction (color, or -1 for plastic) */
+  function view(R, fcol){ var at=slotsOf(R), out=[];
+    CUB.forEach(function(p,s){ var i=at[s], o={}; visibleDirs(p).forEach(function(d){ o[d]=-1; });
+      homeStickers(CUB[i]).forEach(function(st){ o[dIdx(mv(R[i],st.d))]=fcol[st.k]; }); out[s]=o; }); return out; }
+  /* the pyramid-shape scan (colors by tetrahedron face) in direction form */
+  function tetStk(stk){ return stk.map(function(o){ var n={}; Object.keys(o).forEach(function(k){ n[dIdx(NN[k])]=o[k]; }); return n; }); }
+  return {DIRS:DIRS, dIdx:dIdx, visibleDirs:visibleDirs, view:view, tetStk:tetStk, CUB:CUB, NN:NN, kind:kind, facesOf:facesOf, cIdx:cIdx, read:read, placements:placements, faceletString:faceletString, applyMove:applyMove, applyMoves:applyMoves,
     centerTurns:centerTurns, finish:finish, setFixes:setFixes, fixFor:fixFor, simplify:simplify, random:random, stickers:stickers, twistFlip:twistFlip, slotsOf:slotsOf, I:I, TET:TET, ROT:ROT, axisRot:axisRot, mv:mv, mm:mm, tr:tr, AX:AX};
 })();
 
@@ -2182,7 +2193,7 @@ function mxAnalyze(){
   if(missing) return {status:'incomplete', missing:missing, counts:cnt};
   if(cnt.some(function(n){ return n!==EXPECT[0]; })) return {status:'counts', counts:cnt};
   var key=colors.join(','); if(mxCache[key]) return mxCache[key];
-  var rd=MX.read(mxStk(colors)), out;
+  var rd=MX.read(MX.tetStk(mxStk(colors)),{tet:true}), out;
   if(rd.err) out={status:'pieces', counts:cnt};
   else { var pl=MX.placements(rd,40);
     out= pl.err ? {status: pl.err==='flip'?'mxFlip':(pl.err==='unsolvable'?'unsolvable':'pieces'), counts:cnt} : {status:'ok', counts:cnt, states:pl.states, fcol:rd.fcol}; }
