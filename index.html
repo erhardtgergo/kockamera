@@ -678,6 +678,7 @@ var PZ = (function(){
     var idx={}; P.st.forEach(function(s,i){ idx[key(s.c,s.n)]=i; });
     P.moves={};
     P.moveDefs.forEach(function(md){
+      if(md.noPerm){ P.moves[md.name]={axis:md.axis, ang:md.ang, test:md.test, name:md.name, noPerm:true}; return; }
       var perm=new Int16Array(P.st.length); for(var i=0;i<perm.length;i++) perm[i]=i;
       P.st.forEach(function(s,i){ if(!md.test(s)) return;
         var j=idx[key(rot(s.c,md.axis,md.ang), rot(s.n,md.axis,md.ang))]; if(j==null) throw new Error(P.id+': move '+md.name+' leaves the puzzle');
@@ -686,7 +687,7 @@ var PZ = (function(){
     });
     /* pieces: stickers that every move takes along together */
     var sig={}; P.pieceOf=new Array(P.st.length);
-    P.st.forEach(function(s,i){ var k=(s.piece!=null? 'p'+s.piece : P.moveDefs.map(function(md){ return md.test(s)?1:0; }).join(''));
+    P.st.forEach(function(s,i){ var k=(s.piece!=null? 'p'+s.piece : P.moveDefs.filter(function(md){ return !md.noPerm; }).map(function(md){ return md.test(s)?1:0; }).join(''));
       (sig[k]=sig[k]||[]).push(i); });
     P.pieces=Object.keys(sig).map(function(k){ return sig[k]; });
     P.pieces.forEach(function(pc,pi){ pc.forEach(function(i){ P.pieceOf[i]=pi; }); });
@@ -790,6 +791,66 @@ var PZ = (function(){
     return P;
   }
 
+
+  /* ---- Mastermorphix: a 3x3x3 cut to a tetrahedron. Built in the cube's own frame (cubies at -1..1,
+     tetrahedron faces x+y+z=C and its three half-turn images), then turned so that it stands like the
+     pyraminx: one face toward the camera, a tip up. Only half turns keep the shape, so quarter turns
+     carry no sticker permutation (the solver works on the cube underneath). */
+  function clipPoly(poly,a,b){ var out=[];
+    for(var i=0;i<poly.length;i++){ var p=poly[i], q=poly[(i+1)%poly.length], dp=dot(a,p)-b, dq=dot(a,q)-b;
+      if(dp<=1e-9) out.push(p);
+      if((dp<-1e-9&&dq>1e-9)||(dp>1e-9&&dq<-1e-9)){ var t=dp/(dp-dq); out.push(add(p,mul(sub(q,p),t))); } }
+    return out; }
+  function polyArea(poly,n){ var s=[0,0,0]; for(var i=0;i<poly.length;i++) s=add(s,cross(poly[i],poly[(i+1)%poly.length])); return Math.abs(dot(s,norm(n)))/2; }
+  function planePoly(n,C){ var nn=norm(n), u=norm(cross(nn,Math.abs(nn[2])<0.9?[0,0,1]:[1,0,0])), v=cross(nn,u), c0=mul(nn,C/Math.sqrt(dot(n,n)));
+    return [add(c0,mul(u,20)), add(c0,add(mul(u,-10),mul(v,17.4))), add(c0,add(mul(u,-10),mul(v,-17.4)))]; }
+  function morphix(){
+    var C=1.8, NN=[[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]];
+    var r=Math.sqrt(8)/3, V={U:[0,1,0], L:[-r*Math.sqrt(3)/2,-1/3,r/2], R:[r*Math.sqrt(3)/2,-1/3,r/2], B:[0,-1/3,-r]};
+    /* cube-frame tips (each opposite one face) placed on the pyraminx vertices: solve M*t = v */
+    var TIP={U:[1,1,-1], L:[-1,1,1], R:[1,-1,1], B:[-1,-1,-1]};
+    function solve3(T,Vv){ /* M with M*T[i]=Vv[i] for 3 column pairs: M = Vmat * inv(Tmat) */
+      var a=T, det=dot(a[0],cross(a[1],a[2])), inv=[cross(a[1],a[2]),cross(a[2],a[0]),cross(a[0],a[1])].map(function(x){ return mul(x,1/det); });
+      return [0,1,2].map(function(row){ return [0,1,2].map(function(col){ var s2=0; for(var k=0;k<3;k++) s2+=Vv[k][row]*inv[k][col]; return s2; }); }); }
+    var Ms=solve3(['U','L','R'].map(function(k){ return norm(TIP[k]); }), ['U','L','R'].map(function(k){ return V[k]; }));
+    function M(x){ return [dot(Ms[0],x),dot(Ms[1],x),dot(Ms[2],x)]; }
+    var FD=[['F','B',['U','L','R']], ['R','L',['U','R','B']], ['L','R',['U','B','L']], ['D','U',['R','L','B']]];
+    var P={id:'morphix', kind:'morphix', st:[], faces:[], moveDefs:[], M:Ms, NN:NN, C:C, V:V};
+    var faceK=FD.map(function(fd){ var t=TIP[fd[1]]; return NN.findIndex(function(n){ return n[0]===-t[0]&&n[1]===-t[1]&&n[2]===-t[2]; }); });
+    P.faceK=faceK;
+    FD.forEach(function(fd,fi){ var n=NN[faceK[fi]], poly=planePoly(n,C);
+      for(var a=0;a<3;a++){ var e=[0,0,0]; e[a]=1; poly=clipPoly(poly,e,1.62); poly=clipPoly(poly,mul(e,-1),1.62); }
+      var dn=norm(M(n)), c=M(mul(n,C/3)), up=norm(sub(V[fd[2][0]], mul(dn,dot(V[fd[2][0]],dn))));
+      P.faces.push({name:fd[0], n:dn, up:up, c:c, verts:poly.map(M), K:faceK[fi]}); });
+    var cubies=[];
+    /* outer cubie faces reach out a little past the plain cube (to E), so the tips come out nearly sharp
+       and the faces' edges show only a thin bevel, close to the real puzzle's bulging faces */
+    var E=1.62;
+    function cubieBox(p){ return p.map(function(v){ return v>0? [0.5,E] : (v<0? [-E,-0.5] : [-0.5,0.5]); }); }
+    P.cubieBox=cubieBox;
+    for(var x=-1;x<=1;x++) for(var y=-1;y<=1;y++) for(var z=-1;z<=1;z++){ var p=[x,y,z]; if(!x&&!y&&!z) continue;
+      var pid=cubies.length; cubies.push(p);
+      P.faces.forEach(function(F,fi){ var n=NN[F.K], poly=planePoly(n,C);
+        var bx=cubieBox(p);
+        for(var a=0;a<3;a++){ var e=[0,0,0]; e[a]=1; poly=clipPoly(poly,e,bx[a][1]); poly=clipPoly(poly,mul(e,-1),-bx[a][0]); }
+        NN.forEach(function(m,j){ if(j!==F.K) poly=clipPoly(poly,m,C); });
+        if(poly.length<3 || polyArea(poly,n)<1e-3) return;
+        var cc=[0,0,0]; poly.forEach(function(q){ cc=add(cc,q); }); cc=mul(cc,1/poly.length);
+        var per=0; for(var i=0;i<poly.length;i++){ var d=sub(poly[(i+1)%poly.length],poly[i]); per+=Math.sqrt(dot(d,d)); }
+        P.st.push({face:fi, c:M(cc), n:F.n, poly:poly.map(function(q){ return M(add(cc,mul(sub(q,cc),0.9))); }), full:poly.map(M), piece:pid, cubie:p, K:F.K, rin:2*polyArea(poly,n)/per*0.9}); });
+    }
+    P.cubies=cubies;
+    P.st.sort(function(a,b){ if(a.face!==b.face) return a.face-b.face; var f=P.faces[a.face], rr=cross(f.up,f.n);
+      var dy=dot(b.c,f.up)-dot(a.c,f.up); if(Math.abs(dy)>0.05) return dy; return dot(a.c,rr)-dot(b.c,rr); });
+    /* layer turns of the cube underneath (cube frame axes turned into the display frame) */
+    [['R',0,1],['L',0,-1],['U',1,1],['D',1,-1],['F',2,1],['B',2,-1]].forEach(function(m){ var e=[0,0,0]; e[m[1]]=m[2]; var ax=M(e), ai=m[1], sg=m[2];
+      var test=function(s){ return s.cubie[ai]*sg>0.5; };
+      [['',-Math.PI/2,true],["'",Math.PI/2,true],['2',Math.PI,false]].forEach(function(t){
+        P.moveDefs.push({name:m[0]+t[0], axis:ax, ang:t[1], test:test, noPerm:t[2], cubeAxis:e}); }); });
+    finish(P); frame2d(P);
+    return P;
+  }
+
   function apply(P, state, seq){
     var s=state.slice();
     seq.forEach(function(m){ var mv=P.moves[m]; if(!mv) throw new Error('bad move '+m); var ns=new Array(s.length);
@@ -823,7 +884,7 @@ var PZ = (function(){
     return null;
   }
 
-  return {cuboid:cuboid, pyraminx:pyraminx, apply:apply, invert:invert, bidi:bidi, rot:rot, dot:dot, cross:cross, sub:sub, add:add, mul:mul, norm:norm};
+  return {cuboid:cuboid, pyraminx:pyraminx, morphix:morphix, clipPoly:clipPoly, apply:apply, invert:invert, bidi:bidi, rot:rot, dot:dot, cross:cross, sub:sub, add:add, mul:mul, norm:norm};
 })();
 
 
@@ -927,6 +988,171 @@ var S444=(function(){
 })();
 
 
+/* ===== Mastermorphix solver: the cube underneath =====
+   Every tetrahedron sticker belongs to one cubie of a 3x3x3. From the scanned colors this works out
+   which cubie sits where and how it is turned, writes that as a 3x3 state for the cube solver, and
+   then repairs what the cube solver does not see: the center pieces' own turn (on this puzzle a
+   center shows two colors, so a half-turned center is visible).
+   Two things cannot be seen on the puzzle and are free to choose: which of the three edge pieces of
+   one color is which, and how the single-colored piece in the middle of each face is turned. */
+var MX = (function(){
+  function mm(A,B){ var C=[]; for(var i=0;i<3;i++) for(var j=0;j<3;j++){ var s=0; for(var k=0;k<3;k++) s+=A[i*3+k]*B[k*3+j]; C.push(s); } return C; }
+  function mv(A,v){ return [A[0]*v[0]+A[1]*v[1]+A[2]*v[2], A[3]*v[0]+A[4]*v[1]+A[5]*v[2], A[6]*v[0]+A[7]*v[1]+A[8]*v[2]]; }
+  function tr(A){ return [A[0],A[3],A[6],A[1],A[4],A[7],A[2],A[5],A[8]]; }
+  function eq(a,b){ return a[0]===b[0]&&a[1]===b[1]&&a[2]===b[2]; }
+  var I=[1,0,0,0,1,0,0,0,1];
+  /* the 24 turns of a cube */
+  var ROT=[]; (function(){ var perms=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+    perms.forEach(function(p){ for(var s=0;s<8;s++){ var A=[0,0,0,0,0,0,0,0,0]; for(var r=0;r<3;r++) A[r*3+p[r]]=(s>>r&1)?-1:1;
+      var det=A[0]*(A[4]*A[8]-A[5]*A[7])-A[1]*(A[3]*A[8]-A[5]*A[6])+A[2]*(A[3]*A[7]-A[4]*A[6]); if(det===1) ROT.push(A); } }); })();
+  var NN=[[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]];
+  function nIdx(v){ for(var k=0;k<4;k++) if(eq(NN[k],v)) return k; return -1; }
+  /* turns that keep the tetrahedron: the only ways a piece can sit while the puzzle has its shape */
+  var TET=ROT.filter(function(A){ return NN.every(function(n){ return nIdx(mv(A,n))>=0; }); });
+  var AX={U:[0,1,0],D:[0,-1,0],R:[1,0,0],L:[-1,0,0],F:[0,0,1],B:[0,0,-1]}, FL='URFDLB';
+  function axisRot(ax,q){ /* q quarter turns clockwise seen from the axis side */
+    var A=I; for(var k=0;k<((q%4)+4)%4;k++){ var R; if(ax[0]) R=[1,0,0,0,0,ax[0],0,-ax[0],0]; else if(ax[1]) R=[0,0,-ax[1],0,1,0,ax[1],0,0]; else R=[0,ax[2],0,-ax[2],0,0,0,0,1]; A=mm(R,A); } return A; }
+  function letter(d){ for(var k=0;k<6;k++) if(eq(AX[FL[k]],d)) return FL[k]; return '?'; }
+  var CUB=[]; for(var x=-1;x<=1;x++) for(var y=-1;y<=1;y++) for(var z=-1;z<=1;z++) if(x||y||z) CUB.push([x,y,z]);
+  function cIdx(p){ for(var i=0;i<CUB.length;i++) if(eq(CUB[i],p)) return i; return -1; }
+  function kind(p){ var n=p.filter(function(v){ return v!==0; }).length; if(n===1) return 'center'; if(n===2) return 'edge'; return p[0]*p[1]*p[2]>0 ? 'fc' : 'tip'; }
+  /* tetrahedron faces a cubie shows */
+  function facesOf(p){ var t=kind(p), out=[]; NN.forEach(function(n,k){ var d=n[0]*p[0]+n[1]*p[1]+n[2]*p[2];
+    if((t==='center'&&d===1)||(t==='edge'&&d===2)||(t==='fc'&&d===3)||(t==='tip'&&d===1)) out.push(k); }); return out; }
+
+  /* Kociemba facelet order: for each face its 9 facelets as (cubie, direction) */
+  var FACELETS=[]; (function(){
+    function f(F,rows,cols){ rows.forEach(function(r){ cols.forEach(function(c){ var p=[0,0,0]; for(var a=0;a<3;a++) p[a]=r[a]+c[a]+AX[F][a]; FACELETS.push({p:p, d:AX[F]}); }); }); }
+    var Y=[1,0,-1];
+    f('U',[-1,0,1].map(function(z){ return [0,0,z]; }),[-1,0,1].map(function(x){ return [x,0,0]; }));
+    f('R',Y.map(function(y){ return [0,y,0]; }),[1,0,-1].map(function(z){ return [0,0,z]; }));
+    f('F',Y.map(function(y){ return [0,y,0]; }),[-1,0,1].map(function(x){ return [x,0,0]; }));
+    f('D',[1,0,-1].map(function(z){ return [0,0,z]; }),[-1,0,1].map(function(x){ return [x,0,0]; }));
+    f('L',Y.map(function(y){ return [0,y,0]; }),[-1,0,1].map(function(z){ return [0,0,z]; }));
+    f('B',Y.map(function(y){ return [0,y,0]; }),[1,0,-1].map(function(x){ return [x,0,0]; }));
+    FACELETS.forEach(function(F){ F.p=F.p.map(function(v,a){ return F.d[a]? F.d[a] : v; }); });
+  })();
+  /* state: R[i] = how the cubie that belongs at CUB[i] is turned (it now sits at R*CUB[i]) */
+  function slotsOf(R){ var at=new Array(26); R.forEach(function(A,i){ at[cIdx(mv(A,CUB[i]))]=i; }); return at; }
+  function faceletString(R){ var at=slotsOf(R);
+    return FACELETS.map(function(F){ var s=cIdx(F.p); if(kind(F.p)==='center' && eq(F.d,F.p)) return letter(F.d); var i=at[s]; return letter(mv(tr(R[i]),F.d)); }).join(''); }
+  function applyMove(R,m){ var ax=AX[m[0]], q= m.length>1 ? (m[1]==="'"?3:2) : 1, Q=axisRot(ax,q);
+    return R.map(function(A,i){ var p=mv(A,CUB[i]); return (p[0]*ax[0]+p[1]*ax[1]+p[2]*ax[2])>0 ? mm(Q,A) : A; }); }
+  function applyMoves(R,seq){ seq.forEach(function(m){ R=applyMove(R,m); }); return R; }
+  function parity(arr){ var seen=[], par=0; for(var i=0;i<arr.length;i++){ if(seen[i]) continue; var j=i, len=0; while(!seen[j]){ seen[j]=1; j=arr[j]; len++; } par+=len-1; } return par%2; }
+  /* twist and flip sums (Kociemba conventions) */
+  function twistFlip(R){ var at=slotsOf(R), tw=0, fl=0;
+    CUB.forEach(function(p,s){ var t=kind(p), i=at[s];
+      if(t==='fc'||t==='tip'){ var e0=[0,p[1],0], es=[[p[0],0,0],[0,0,p[2]]];
+        var c=function(a,b){ return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]; }, cc=c(e0,es[0]);
+        var order=(cc[0]*p[0]+cc[1]*p[1]+cc[2]*p[2])<0 ? [e0,es[0],es[1]] : [e0,es[1],es[0]];
+        order.forEach(function(e,k){ var d=mv(tr(R[i]),e); if(d[1]!==0) tw+=k; }); }
+      else if(t==='edge'){ var ref= p[1]!==0 ? [0,p[1],0] : [0,0,p[2]], h=CUB[i], href= h[1]!==0 ? 1 : 2, d=mv(tr(R[i]),ref); if(d[href]===0) fl++; } });
+    return {twist:tw%3, flip:fl%2}; }
+
+  /* ---- reading a scan ----
+     stk: for every cubie place, the colors seen on its tetrahedron faces {k: color}. Returns the
+     candidate placements, or why the colors cannot be this puzzle. */
+  function read(stk){
+    /* face colors from the centers: a face's color is on all three centers around it */
+    var fcol=[];
+    for(var k=0;k<4;k++){ var common=null;
+      CUB.forEach(function(p,s){ if(kind(p)!=='center' || facesOf(p).indexOf(k)<0) return; var cs=Object.keys(stk[s]).map(function(q){ return stk[s][q]; });
+        common= common===null ? cs : common.filter(function(c){ return cs.indexOf(c)>=0; }); });
+      if(!common || common.length!==1) return {err:'pieces'}; fcol[k]=common[0]; }
+    if(new Set(fcol).size!==4) return {err:'pieces'};
+    var cand=[];
+    for(var s=0;s<26;s++){ var p=CUB[s], t=kind(p), list=[];
+      CUB.forEach(function(h,i){ if(kind(h)!==t) return; if(t==='center' && i!==s) return;
+        TET.forEach(function(A){ if(!eq(mv(A,h),p)) return;
+          var ok=facesOf(p).every(function(k){ var kh=nIdx(mv(tr(A),NN[k])); return facesOf(h).indexOf(kh)>=0 && fcol[kh]===stk[s][k]; });
+          if(ok) list.push({i:i, A:A}); }); });
+      if(!list.length) return {err:'pieces', slot:s};
+      cand[s]=list; }
+    return {fcol:fcol, cand:cand};
+  }
+  /* every way to place the pieces that a real puzzle could be in (up to `limit`), as cube states */
+  function placements(rd, limit){
+    var cand=rd.cand, base=new Array(26), used={}, free=[], R=new Array(26);
+    for(var s=0;s<26;s++){ var t=kind(CUB[s]);
+      if(t==='edge'){ free.push(s); continue; }
+      if(t==='fc'){ var c0=cand[s][0]; if(used[c0.i]) return {err:'pieces'}; used[c0.i]=1; R[c0.i]=c0.A; base[s]=cand[s]; continue; }
+      if(cand[s].length!==1 || used[cand[s][0].i]) return {err:'pieces'}; used[cand[s][0].i]=1; R[cand[s][0].i]=cand[s][0].A; }
+    /* corner order must be even: centers are only ever half turned while the shape is whole */
+    var cornerPerm=[], cs=CUB.map(function(p,i){ return i; }).filter(function(i){ var t=kind(CUB[i]); return t==='fc'||t==='tip'; });
+    var fcs=cs.filter(function(i){ return kind(CUB[i])==='fc'; });
+    fcs.forEach(function(s){ R[cand[s][0].i]=cand[s][0].A; });
+    var at0=slotsOf(R.map(function(A){ return A||I; }));
+    cs.forEach(function(s){ cornerPerm.push(cs.indexOf(at0[s])); });
+    if(parity(cornerPerm)) return {err:'unsolvable'};
+    var out=[], es=CUB.map(function(p,i){ return i; }).filter(function(i){ return kind(CUB[i])==='edge'; });
+    (function rec(k){ if(out.length>=limit) return;
+      if(k===free.length){
+        var RR=R.slice(), at=slotsOf(RR), ep=es.map(function(s){ return es.indexOf(at[s]); });
+        if(parity(ep)) return;
+        var tf=twistFlip(RR); if(tf.flip) return;
+        /* the middle pieces' turn cannot be seen: turn one of them so the twist adds up */
+        if(tf.twist){ var fi=fcs[0], c=cand[fi]; for(var q=0;q<c.length;q++){ var R2=RR.slice(); R2[c[q].i]=c[q].A; if(!twistFlip(R2).twist){ RR=R2; break; } } }
+        out.push(RR); return; }
+      var s=free[k]; cand[s].forEach(function(c){ if(used[c.i]) return; used[c.i]=1; R[c.i]=c.A; rec(k+1); used[c.i]=0; R[c.i]=undefined; }); })(0);
+    if(!out.length) return {err:'flip'};
+    return {states:out};
+  }
+  /* how far each center is turned (quarter turns, clockwise from its own side) */
+  function centerTurns(R){ var o={}; FL.split('').forEach(function(F){ var i=cIdx(AX[F]), A=R[i];
+    for(var q=0;q<4;q++) if(eq(mv(A,[1,1,1]),mv(axisRot(AX[F],q),[1,1,1]))) o[F]=q; }); return o; }
+  /* even center turns left after a cube solution: undo with half-turn fixes (table built offline) */
+  var FIX2={}, FIXODD={};
+  function setFixes(even,odd){ FIX2=even||{}; FIXODD=odd||{}; }
+  function fixFor(res){ var key=FL.split('').map(function(F){ return (4-res[F])%4; }).join('');
+    if(key==='000000') return [];
+    if(FIX2[key]) return FIX2[key].split(' ');
+    if(FIXODD[key]) return FIXODD[key].split(' ');
+    /* split into two table entries */
+    var best=null;
+    Object.keys(FIX2).concat(Object.keys(FIXODD)).forEach(function(a){ var b=key.split('').map(function(c,j){ return String((+c - +a[j] + 4)%4); }).join('');
+      var sb= b==='000000' ? '' : (FIX2[b]||FIXODD[b]); if(sb==null) return; var sa=FIX2[a]||FIXODD[a], seq=(sa+' '+sb).trim().split(' ');
+      if(!best||seq.length<best.length) best=seq; });
+    if(best) return best;
+    /* three entries (only half turns left) */
+    var keys=Object.keys(FIX2);
+    keys.forEach(function(a){ keys.forEach(function(b){ var c=key.split('').map(function(x,j){ return String((+x - +a[j] - +b[j] + 8)%4); }).join(''); if(!FIX2[c]) return;
+      var seq=(FIX2[a]+' '+FIX2[b]+' '+FIX2[c]).split(' '); if(!best||seq.length<best.length) best=seq; }); });
+    return best; }
+  /* tidy a move list: merge turns of the same face next to each other */
+  function simplify(seq){ var out=[];
+    seq.forEach(function(m){ var q= m.length>1 ? (m[1]==="'"?3:2) : 1; var last=out[out.length-1];
+      if(last && last[0]===m[0]){ var lq= last.length>1 ? (last[1]==="'"?3:2) : 1, t=(lq+q)%4; out.pop(); if(t) out.push(m[0]+['', '', '2', "'"][t]); }
+      else out.push(m); });
+    return out; }
+  /* the full solution for one cube-solver answer */
+  function finish(R, sol){ var R1=applyMoves(R,sol), ct=centerTurns(R1), fx=fixFor(ct);
+    if(fx==null) return null; return simplify(sol.concat(fx)); }
+  /* a random scrambled puzzle with its shape whole (for the example and the tests) */
+  function random(){ for(;;){ var R=CUB.map(function(){ return I; }), seq=[];
+      for(var k=0;k<40;k++){ var F=FL[Math.floor(Math.random()*6)]; seq.push(F+'2'); }
+      R=applyMoves(R,seq);
+      /* then spin pieces inside their own kind with shape-keeping turns: tips, middle pieces, edges, centers */
+      var groups={tip:[],fc:[],edge:[]}; CUB.forEach(function(p,i){ var t=kind(p); if(groups[t]) groups[t].push(i); });
+      var at=slotsOf(R);
+      Object.keys(groups).forEach(function(t){ var g=groups[t], homes=g.map(function(s){ return at[s]; });
+        for(var a=g.length-1;a>0;a--){ var b=Math.floor(Math.random()*(a+1)), x=homes[a]; homes[a]=homes[b]; homes[b]=x; }
+        g.forEach(function(s,j){ var h=homes[j], opts=TET.filter(function(A){ return eq(mv(A,CUB[h]),CUB[s]); }); R[h]=opts[Math.floor(Math.random()*opts.length)]; }); });
+      FL.split('').forEach(function(F){ if(Math.random()<0.5) R[cIdx(AX[F])]=axisRot(AX[F],2); });
+      var cs=CUB.map(function(p,i){ return i; }).filter(function(i){ var t=kind(CUB[i]); return t==='fc'||t==='tip'; }), es=CUB.map(function(p,i){ return i; }).filter(function(i){ return kind(CUB[i])==='edge'; });
+      at=slotsOf(R); var cp=parity(cs.map(function(s){ return cs.indexOf(at[s]); })), ep=parity(es.map(function(s){ return es.indexOf(at[s]); })), tf=twistFlip(R);
+      if(cp||ep||tf.flip||tf.twist) continue;
+      return R; } }
+  /* colors seen on every tetrahedron face of every cubie place, for a face coloring fcol */
+  function stickers(R, fcol){ var at=slotsOf(R), out=[];
+    CUB.forEach(function(p,s){ var i=at[s], o={}; facesOf(p).forEach(function(k){ o[k]=fcol[nIdx(mv(tr(R[i]),NN[k]))]; }); out[s]=o; }); return out; }
+  return {CUB:CUB, NN:NN, kind:kind, facesOf:facesOf, cIdx:cIdx, read:read, placements:placements, faceletString:faceletString, applyMove:applyMove, applyMoves:applyMoves,
+    centerTurns:centerTurns, finish:finish, setFixes:setFixes, fixFor:fixFor, simplify:simplify, random:random, stickers:stickers, twistFlip:twistFlip, slotsOf:slotsOf, I:I, TET:TET, ROT:ROT, axisRot:axisRot, mv:mv, mm:mm, tr:tr, AX:AX};
+})();
+
+/* center-turn repairs (cube-identity move lists with the given center turns, found offline by a meet-in-the-middle search) */
+MX.setFixes({"200000":"L U L' R' U2 R L U R' L' U2 R","200002":"F2 D2 L R' B2 D2 F2 R L' U2","200020":"R2 D2 B' F L2 D2 R2 F' B U2","200200":"R2 B2 F2 L2 D2 L2 F2 B2 R2 U2","202000":"D2 B2 L R' U2 B2 D2 R L' F2","202202":"D2 U2 F2 L R' U2 F2 B2 U2 R L' F2","220000":"D2 L2 B' F U2 L2 D2 F' B R2","220220":"D2 U2 R2 B F' D2 R2 L2 D2 F B' R2","002002":"F2 U2 L2 R2 D2 B2 D2 R2 L2 U2","002020":"F2 D U' R2 B2 L2 U D' B2 R2","000022":"F2 D' U L2 F2 R2 U' D B2 R2","020020":"R2 U2 B2 F2 D2 L2 D2 F2 B2 U2","020002":"F2 L2 D' U B2 L2 F2 U' D R2","000202":"F2 D2 L' R F2 U2 B2 R' L U2","002200":"F2 L' R U2 B2 D2 R' L B2 U2","022000":"D U' B2 L2 F2 U D' L2 B2 R2","020200":"R2 B F' U2 L2 D2 F B' L2 U2","000220":"R2 D2 B F' R2 U2 L2 F B' U2","020000":"D U R D' U' R2 U D R U' D' R2","002000":"D U F D' U' F2 U D F U' D' F2","022022":"D U' R2 B2 F2 R2 U D' F2 R2 L2 F2","000020":"D L D' U' L2 U D L U' D' L2 U","000002":"D B D' U' B2 U D B U' D' B2 U","000200":"L R D L' R' D2 R L D R' L' D2"},{"100003":"R' L F B U F' B' L' R D U B' D' U'","100030":"R L F' B U' D' L' D U B' F L' R' U","100300":"R L' F2 B2 R L' D' L R' B2 F2 L R' U","103000":"R L' F B U F' B' L R' D U F' D' U'","112112":"R L U D' F2 R' L D U L' R B2 D U'","112332":"R L' U D' R L' U' D B2 F2 L R' D' U","121121":"R2 F B U D F' B' L2 D U B F D' U'","121323":"F B' U D' F B' U D' B F' L2 R2 D U'","123321":"F B' R2 L2 U' D F' B D' U B F' D' U","130000":"R L' F B' U D' R' D U' B F' L R' U","132312":"R L' F2 B2 U' D L R' D' U L R' D' U","211211":"R L F B R' L' D2 B F L R B' F' U2","211233":"R' L F B' R L' F B' L' R B F' D2 U2","213231":"F B' U2 D2 R' L F' B L' R B F' L' R","231213":"R L' F B' R' L F B' L R' B F' D2 U2","233211":"R L' F' B R' L B F' L R' B' F D2 U2","233233":"R L' F' B' R' L D2 B' F L' R' B F' U2","300001":"R' L F' B' U' F B L' R D' U' B D U","300010":"R' L F' B U D' L D U' B' F L' R U'","300100":"R L F2 B2 R' L' D L R B2 F2 L' R' U'","301000":"R L' F B' U' F' B L R' D U' F D' U","310000":"R U' D F' B R' L U' L' R B' F D' U","312132":"R L' U D' F2 B2 R' L D U' L' R D U'","321123":"F B' U D' R2 L2 F' B D U' B' F D U'","323121":"R2 L2 F B' U' D B F' D U' B F' D' U","323323":"R2 F B U' D' F' B' L2 D U B' F' D' U'","332112":"R L' F2 B2 U D' R' L D U' L R' D U'","332332":"R L B2 U' D' R' L' D U F2 L' R' D' U'","010030":"R U D F2 B2 U' D' L' D U B2 F2 D' U'","010300":"R U' D F B' R L' D' L R' B F' D' U","001003":"R L F R L U2 D2 L' R' B' L' R' D2 U2","031000":"R L F R' L' U' D B F R' B' F' D' U","003010":"R L F' R' L' U D' B F L B' F' D U'","003001":"R L F' R' L' U2 D2 L R B L' R' D2 U2","030001":"R L B R' L' U D' B F R' B' F' D U'","000031":"R L B R' L' U' D B F L' B' F' D' U","000013":"R L B' R' L' U' D B F L B' F' D' U","000103":"R L' F B D F' B' L R' D U B' D' U'","000301":"R L' F B D' F' B' L R' D U B D' U'","010003":"R L' B' R' L U D' B' F R B F' D U'","030100":"R' U D' F B' R' L D L' R B F' D U'","030010":"R' U D' F2 B2 U D' L D U' B2 F2 D U'","001030":"R' L F R L' U D' B F' L' B' F D U'","001300":"R' L F B D' F' B' L' R D U F D' U'","013000":"R' L F' R L' U' D B' F R B F' D' U","003100":"R' L F' B' D F B L' R D' U' F' D U","000310":"F B' U D L U' D' B F' L R D' L' R'","000130":"F B' U D' L' U' D B F' L R' D L' R"});
+
 </script>
 <script>
 (function(){
@@ -939,8 +1165,8 @@ var FACES_T = {
   hu:{name:{U:'Felső',R:'Jobb',F:'Elülső',D:'Alsó',L:'Bal',B:'Hátsó'}, adj:{U:'felső',D:'alsó',F:'elülső',B:'hátsó',R:'jobb',L:'bal'}, pos:{U:'felül',D:'alul',F:'elöl',B:'hátul',R:'jobbra',L:'balra'}, view:{U:'felülről',D:'alulról',F:'szemből',B:'hátulról',L:'balról',R:'jobbról'}}
 };
 var STR = {
- en:{ title:'Camera Cube Solver', subtitle:'Scan your twisty puzzle with the camera and solve it step by step: Void Cube, 3×3, 2×2, 4×4, 3×3×1 and Pyraminx.',
-  typeLbl:'Puzzle', types:{void:'Void Cube', c333:'3×3', c222:'2×2', c444:'4×4', floppy:'3×3×1', pyra:'Pyraminx'},
+ en:{ title:'Camera Cube Solver', subtitle:'Scan your twisty puzzle with the camera and solve it step by step: Void Cube, 3×3, 2×2, 4×4, 3×3×1, Pyraminx and Mastermorphix.',
+  typeLbl:'Puzzle', types:{void:'Void Cube', c333:'3×3', c222:'2×2', c444:'4×4', floppy:'3×3×1', pyra:'Pyraminx', morph:'Mastermorphix'},
   schemeLbl:'Cube colors', schemeClassic:'Classic', schemeGold:'Gold–pink',
   tabScan:'Scan', tabCheck:'Check', tabSolve:'Solve',
   emptyText:'Start the camera or take a photo of the current face. The cube face should fill the grid.',
@@ -962,6 +1188,15 @@ var STR = {
    ['Left side (L)','One more quarter turn in the same direction.'],
    ['Top face (U)','From here, just tip the top toward the camera (the left side goes down). Follow the arrow.'],
    ['Bottom face (D)','Tip it on by a half turn the way the arrow shows, so the bottom faces the camera.'] ],
+  scanMorph:[ ['Front face (F)','Stand the Mastermorphix on a face with one tip up, and turn one face toward the camera. This is the front. Keep the same tip on top. It must have its pyramid shape (if it is out of shape, turn it back into a pyramid first).'],
+   ['Right face (R)','Turn it about the vertical axis so the face on the right of the picture comes toward the camera (follow the arrow).'],
+   ['Left face (L)','One more turn in the same direction.'],
+   ['Bottom face (D)','Turn on until the front faces the camera again, then tip the top away from you so the bottom faces the camera (the front edge goes up).'] ],
+  mxLayer:function(c,d){ return 'The layer with the '+c+' center piece, '+d; }, mxLook:'Looking straight at that center piece (the small piece in the middle of an edge, showing two colors). On the way the puzzle loses its shape; that is normal.',
+  orientMx:function(a){ return 'Hold it as you scanned it: the <b>front face</b> toward you, the same tip up. Check: the top tip is <b>'+a+'</b> on the front. The moves turn the layers of the cube hidden inside: each layer is named by its center piece, the two-colored piece in the middle of an edge.'; },
+  legendMx:'<code>R</code><span>turn a layer clockwise, looking at its center piece</span><code>R\'</code><span>the same, counterclockwise</span><code>R2</code><span>half turn (the shape stays a pyramid)</span>',
+  stMxSwap:'In this state it cannot be solved: two pieces are swapped. This happens when the puzzle fell apart and was put back together wrongly. First check the colors on the net; if they are right, two pieces must be swapped back by taking them out.',
+  stMxFlip:'In this state it cannot be solved: one edge piece sits the wrong way, most likely after the puzzle was put back together. First check the colors on the net; if they are right, the edge pieces need to be put back correctly.',
   scanPyra:[ ['Front face (F)','Stand the pyramid on a face with one corner up, and turn one face toward the camera. This is the front. Keep the same corner on top.'],
    ['Right face (R)','Turn it about the vertical axis so the face on the right of the picture comes toward the camera (follow the arrow).'],
    ['Left face (L)','One more turn in the same direction.'],
@@ -1029,8 +1264,8 @@ var STR = {
   schemeAuto:'From the scan', hueNames:{white:'white',grey:'grey',red:'red',orange:'orange',yellow:'yellow',green:'green',cyan:'turquoise',blue:'blue',purple:'purple',pink:'pink',light:'light ',dark:'dark '},
   colors:{classic:['white','yellow','red','orange','blue','green'], gold:['gold','lemon','pink','orange','dark blue','light green'], pyra:['red','green','blue','yellow']}
  },
- hu:{ title:'KocKamera', subtitle:'Logikai kirakók beolvasása kamerával, megoldás lépésről lépésre: lyukas kocka, 3×3, 2×2, 4×4, 3×3×1 és piramis.',
-  typeLbl:'Kirakó', types:{void:'Lyukas kocka', c333:'3×3', c222:'2×2', c444:'4×4', floppy:'3×3×1', pyra:'Piramis'},
+ hu:{ title:'KocKamera', subtitle:'Logikai kirakók beolvasása kamerával, megoldás lépésről lépésre: lyukas kocka, 3×3, 2×2, 4×4, 3×3×1 piramis és Mastermorphix.',
+  typeLbl:'Kirakó', types:{void:'Lyukas kocka', c333:'3×3', c222:'2×2', c444:'4×4', floppy:'3×3×1', pyra:'Piramis', morph:'Mastermorphix'},
   schemeLbl:'A kocka színei', schemeClassic:'Hagyományos', schemeGold:'Arany–rózsaszín',
   tabScan:'Beolvasás', tabCheck:'Ellenőrzés', tabSolve:'Megoldás',
   emptyText:'Indítsd el a kamerát, vagy fényképezd le az aktuális oldalt. A kocka oldala töltse ki a rácsot.',
@@ -1052,6 +1287,15 @@ var STR = {
    ['Bal oldal (L)','Még egy negyed fordulat ugyanabba az irányba.'],
    ['Felső lap (U)','Innen csak billentsd úgy, hogy a teteje forduljon a kamera felé (a bal oldal lefelé megy). Kövesd a nyilat.'],
    ['Alsó lap (D)','Billentsd tovább egy fél fordulattal a nyíl szerint, hogy az alja nézzen a kamerába.'] ],
+  scanMorph:[ ['Elülső lap (F)','Állítsd a Mastermorphixot egy lapjára, egyik csúcsa felfelé nézzen, és fordítsd az egyik lapját a kamera felé. Ez lesz az elülső lap. Végig ugyanaz a csúcs legyen felül. Piramis alakú legyen (ha szét van csavarva, előbb forgasd vissza piramis alakúra).'],
+   ['Jobb lap (R)','Forgasd el függőleges tengely körül úgy, hogy a képen jobbra lévő lap kerüljön szembe a kamerával (kövesd a nyilat).'],
+   ['Bal lap (L)','Még egy fordulat ugyanabba az irányba.'],
+   ['Alsó lap (D)','Forgasd tovább, amíg az elülső lap újra a kamera felé néz. Ezután billentsd a tetejét magadtól el, hogy az alja nézzen a kamerába (az elülső él felfelé megy).'] ],
+  mxLayer:function(c,d){ return 'A(z) '+c+' középdarab rétege, '+d; }, mxLook:'Úgy nézve, mintha egyenesen a középdarabra néznél (a kis darab egy él közepén, két színnel). Közben a kirakó elveszti a piramis alakját, ez így normális.',
+  orientMx:function(a){ return 'Tartsd úgy, ahogy beolvastad: az <b>elülső lap</b> feléd, ugyanaz a csúcs felül. Ellenőrzés: a felső csúcs hegye elöl <b>'+a+'</b>. A lépések a belül rejtett kocka rétegeit forgatják: minden réteget a középdarabja nevez meg, ez egy él közepén ülő, kétszínű darab.'; },
+  legendMx:'<code>R</code><span>egy réteg órairányba, a középdarabjára nézve</span><code>R\'</code><span>ugyanaz, órával szemben</span><code>R2</code><span>fél fordulat (a piramis alak megmarad)</span>',
+  stMxSwap:'Ebben az állásban nem rakható ki: két darab fel van cserélve. Ez akkor fordul elő, ha a kirakó szétesett és rosszul lett visszarakva. Előbb nézd át a színeket a hálón; ha azok jók, két darabot ki kell venni és visszacserélni.',
+  stMxFlip:'Ebben az állásban nem rakható ki: egy éldarab fordítva ül, valószínűleg az összerakás után. Előbb nézd át a színeket a hálón; ha azok jók, az éldarabokat kell helyesen visszarakni.',
   scanPyra:[ ['Elülső lap (F)','Állítsd a piramist egy lapjára, egyik csúcsa felfelé nézzen, és fordítsd az egyik lapját a kamera felé. Ez lesz az elülső lap. Végig ugyanaz a csúcs legyen felül.'],
    ['Jobb lap (R)','Forgasd el függőleges tengely körül úgy, hogy a képen jobbra lévő lap kerüljön szembe a kamerával (kövesd a nyilat).'],
    ['Bal lap (L)','Még egy fordulat ugyanabba az irányba.'],
@@ -1147,9 +1391,11 @@ var PT = {
   floppy: { make:function(){ return PZ.cuboid('floppy',[3,1,3]); }, palette:'cube', solver:'bidi', scan:CUBE_SCAN, turns:CUBE_TURNS, steps:'scanFloppy',
             moves:['R2','L2','F2','B2'], depth:16 },
   pyra:   { make:function(){ return PZ.pyraminx(); }, palette:'pyra', solver:'pyra', scan:[0,1,2,3], turns:[null,[['L',1]],[['L',1]],[['L',1],['U',1]]], steps:'scanPyra',
-            moves:['U',"U'",'L',"L'",'R',"R'",'B',"B'"], depth:14 }
+            moves:['U',"U'",'L',"L'",'R',"R'",'B',"B'"], depth:14 },
+  morph:  { make:function(){ return PZ.morphix(); }, palette:'pyra', solver:'morphix', scan:[0,1,2,3], turns:[null,[['L',1]],[['L',1]],[['L',1],['U',1]]], steps:'scanMorph' }
 };
-var TYPE_ORDER=['void','c333','c222','c444','floppy','pyra'];
+var TYPE_ORDER=['void','c333','c222','c444','floppy','pyra','morph'];
+function isTri(Pz){ Pz=Pz||P; return Pz.kind==='pyraminx'||Pz.kind==='morphix'; }
 var ptype='void'; try{ var tv=localStorage.getItem('lk-type'); if(PT[tv]) ptype=tv; }catch(e){}
 var P, T_, NS, HOLE, SCAN, FCELLS;   /* current puzzle, its type, sticker count, hole stickers, scan order, cells per face */
 
@@ -1204,7 +1450,7 @@ function setupPuzzle(){
     for(var i=0;i<NS;i++) if(mv.every(function(p){ return p[i]===i; })) FIXED.push(i);
     PIECES.forEach(function(pc){ if(pc.every(function(i){ return mv.every(function(p){ return pc.indexOf(p[i])>=0; }); })) FIXED_PIECES.push(pc); }); }
   /* turns of a face onto itself (for spotting a face shown twice) */
-  ROTS={}; P.faces.forEach(function(f,fi){ var cells=f.cells, sym= f.cells.length===9&&P.kind==='pyraminx' ? 3 : 4, maps=[];
+  ROTS={}; P.faces.forEach(function(f,fi){ var cells=f.cells, sym= isTri() ? 3 : 4, maps=[];
     for(var t=0;t<sym;t++){ var a=t*2*Math.PI/sym, m=[], ok=true;
       cells.forEach(function(i){ var u=P.st[i].uv, x=u[0]*Math.cos(a)-u[1]*Math.sin(a), y=u[0]*Math.sin(a)+u[1]*Math.cos(a), hit=-1;
         cells.forEach(function(j,k){ var v=P.st[j].uv; if(Math.abs(v[0]-x)<0.05&&Math.abs(v[1]-y)<0.05) hit=k; }); if(hit<0) ok=false; m.push(hit); });
@@ -1514,7 +1760,7 @@ function buildGrids(){ computeView(); GRIDS={}; P.faces.forEach(function(f,fi){ 
 var KINDS=null, guess={key:null, n:0, runs:0, shown:null, dismissed:{}}, lastGuessT=0;
 function kinds(){ if(KINDS) return KINDS;
   KINDS=TYPE_ORDER.map(function(k){ var t=PT[k], Pz=t.P||(t.P=t.make());
-    return {key:k, grid:faceGrid(Pz,t.scan[0],t.hole).grid, hole:!!t.hole, tri:Pz.kind==='pyraminx'}; });
+    return {key:k, grid:faceGrid(Pz,t.scan[0],t.hole).grid, hole:!!t.hole, tri:isTri(Pz)}; });
   return KINDS; }
 function guessTick(t){
   if(scanMode!=='auto' || mode!=='live' || scanned.some(Boolean)){ showGuess(null); return; }
@@ -1544,13 +1790,15 @@ function gbox(){ var G=GRIDS[curFace()], e=G.ext, w=e.x1-e.x0, h=e.y1-e.y0, side
 function gridPoint(i,g){ var s=P.st[i], u=seenXY(curFace(),s.uv), G=GRIDS[curFace()], k=1, pw=G.pitch*0.42;
   if(T_.hole){ var corner=Math.abs(u[0])>0.5&&Math.abs(u[1])>0.5; k= corner? 0.8 : 1.06; pw= corner? 0.34 : 0.42; }
   else if(P.kind==='pyraminx') pw=G.pitch*0.32;
+  else if(P.kind==='morphix') pw=Math.min(G.pitch*0.32, s.rin*0.9);
   return {x:g.cx+u[0]*k*g.k, y:g.cy+u[1]*k*g.k, pw:pw*g.k}; }
 var scanMode='auto'; try{ var smv=localStorage.getItem('lk-mode'); if(smv==='grid') scanMode='grid'; }catch(e){}
 var det=null, small=document.createElement('canvas'), sctx=small.getContext('2d',{willReadFrequently:true});
 function detectNow(){ var W=240, H=Math.max(1,Math.round(cv.height*W/cv.width)); small.width=W; small.height=H; sctx.drawImage(cv,0,0,W,H);
   var d=FaceTracker.detect(sctx.getImageData(0,0,W,H).data,W,H,GRIDS[curFace()].grid,{hole:!!T_.hole}); if(d) d.k=cv.width/W; return d; }
 function autoPoint(g){ var k=T_.hole?(g.corner?0.8:1.03):1, p=FaceTracker.project(det,g.gx*k,g.gy*k);
-  var pw= T_.hole? (g.corner?0.3:0.36) : (P.kind==='pyraminx'?0.3:0.38); return {x:p[0]*det.k, y:p[1]*det.k, pw:det.pitch*det.k*pw}; }
+  var pw= T_.hole? (g.corner?0.3:0.36) : (P.kind==='pyraminx'?0.3:0.38);
+  if(P.kind==='morphix') pw=Math.min(0.3, P.st[FCELLS[curFace()][g.cell]].rin*0.9/GRIDS[curFace()].pitch); return {x:p[0]*det.k, y:p[1]*det.k, pw:det.pitch*det.k*pw}; }
 function patchColor(p){ var pw=Math.max(2,Math.round(p.pw)), x=Math.round(p.x-pw/2), y=Math.round(p.y-pw/2);
   x=Math.max(0,Math.min(cv.width-pw,x)); y=Math.max(0,Math.min(cv.height-pw,y)); return robustColor(ctx.getImageData(x,y,pw,pw).data); }
 /* colors of the current face's stickers, in face order (null for the hole) */
@@ -1821,7 +2069,7 @@ function onNetCell(i){
   if(brush<0){ colors[i]=null; manual[i]=false; } else { colors[i]=brush; manual[i]=true; } delete doubt[i];
   isExample=false; fix.sel=null; invalidateSolution(); renderNet(); renderSteps(); }
 function renderNet(){
-  var diag= T_.solver==='vc' ? VC.diagnose(colors) : {kind:'none', analysis:analyze()};
+  var diag= T_.solver==='vc' ? VC.diagnose(colors) : {kind:'none', analysis:currentAnalysis()};
   if(T_.solver==='vc' && ptype==='c333') diag=centerCheck(diag);
   renderFixer(diag);
   var net=$('net'); net.innerHTML=''; var Lo=netLayout(), unit=100/Lo.W;
@@ -1907,7 +2155,8 @@ function analysisText(a){
     case 'counts': return ['bad',T('stCounts', a.counts.map(function(n,i){return cname(i)+' '+n;}).join(', '), EXPECT.every(function(n){ return n===EXPECT[0]; })?EXPECT[0]:0)];
     case 'twist': return ['bad',T('stTwist')];
     case 'flip': return ['bad',T('stFlip')];
-    case 'unsolvable': return ['bad',T('stUnsolvable')];
+    case 'unsolvable': return ['bad',T(T_.solver==='morphix'?'stMxSwap':'stUnsolvable')];
+    case 'mxFlip': return ['bad',T('stMxFlip')];
     default: return ['bad',T('stPieces')];
   }
 }
@@ -1923,7 +2172,29 @@ function centerCheck(diag){
   return diag;
 }
 function checkState(pre,kind){ var a=pre||currentAnalysis(), t= kind==='missing'?['warn',T('stMissing')]:analysisText(a), m=$('checkMsg'); m.className='msg '+t[0]; m.textContent=t[1]; $('solveBtn').disabled=a.status!=='ok'; return a; }
-function currentAnalysis(){ if(T_.solver==='vc'){ var d={analysis:VC.analyze(colors)}; return ptype==='c333'? centerCheck(d).analysis : d.analysis; } return analyze(); }
+function currentAnalysis(){ if(T_.solver==='morphix') return mxAnalyze(); if(T_.solver==='vc'){ var d={analysis:VC.analyze(colors)}; return ptype==='c333'? centerCheck(d).analysis : d.analysis; } return analyze(); }
+
+/* ---------- Mastermorphix: the 3x3 underneath (see MX) ---------- */
+function mxStk(c){ var stk=MX.CUB.map(function(){ return {}; }); P.st.forEach(function(s,i){ stk[MX.cIdx(s.cubie)][s.K]=c[i]; }); return stk; }
+var mxCache={};
+function mxAnalyze(){
+  var cnt=counts(), missing=0; colors.forEach(function(c){ if(c==null) missing++; });
+  if(missing) return {status:'incomplete', missing:missing, counts:cnt};
+  if(cnt.some(function(n){ return n!==EXPECT[0]; })) return {status:'counts', counts:cnt};
+  var key=colors.join(','); if(mxCache[key]) return mxCache[key];
+  var rd=MX.read(mxStk(colors)), out;
+  if(rd.err) out={status:'pieces', counts:cnt};
+  else { var pl=MX.placements(rd,40);
+    out= pl.err ? {status: pl.err==='flip'?'mxFlip':(pl.err==='unsolvable'?'unsolvable':'pieces'), counts:cnt} : {status:'ok', counts:cnt, states:pl.states, fcol:rd.fcol}; }
+  mxCache={}; mxCache[key]=out; return out;
+}
+/* several equally good readings of the pieces give different cube-solver answers: keep the shortest */
+function mxSolve(a, cb){
+  var n=Math.min(10, a.states.length), pick=[]; for(var k=0;k<n;k++) pick.push(a.states[Math.floor(k*a.states.length/n)]);
+  solveStrings(pick.map(MX.faceletString), function(res){ var best=null, bi=0;
+    res.forEach(function(s,k){ var mv= s ? s.split(/\s+/).filter(Boolean) : []; var f=MX.finish(pick[k], mv); if(f && (!best||f.length<best.length)){ best=f; bi=k; } });
+    cb(best ? {base:{R:pick[bi], fcol:a.fcol}, moves:best} : null); });
+}
 
 /* ---------- generic analysis and solving (2x2, 3x3x1, pyraminx) ---------- */
 function perms(n){ var out=[], a=[]; for(var i=0;i<n;i++) a.push(i);
@@ -1995,6 +2266,8 @@ $('clearBtn').onclick=function(){ refine=null; finishAt=0; resetAuto(); doubt={}
 $('exampleBtn').onclick=function(){ loadExample(); renderNet(); renderSteps(); };
 function randomMoves(names,n){ var out=[], last=''; while(out.length<n){ var m=names[Math.floor(Math.random()*names.length)]; if(m[0]===last) continue; last=m[0]; out.push(m); } return out; }
 function loadExample(){ doubt={};
+  if(P.kind==='morphix'){ var R=MX.random(), stk=MX.stickers(R,[0,1,2,3]); colors=P.st.map(function(s){ return stk[MX.cIdx(s.cubie)][s.K]; });
+    raw.fill(null); manual.fill(false); isExample=true; scanned=SCAN.map(function(){ return false; }); invalidateSolution(); return; }
   var map= P.kind==='pyraminx' ? [0,1,2,3] : [0,2,5,1,3,4]; // cubes: U white, R red, F green, D yellow, L orange, B blue
   var names= T_.moves || T_.exMoves || ['U',"U'",'U2','R',"R'",'R2','F',"F'",'F2','D',"D'",'D2','L',"L'",'L2','B',"B'",'B2'];
   var seq=randomMoves(names, P.kind==='pyraminx'?14:24);
@@ -2006,7 +2279,7 @@ function loadExample(){ doubt={};
 /* ---------- solver (worker with main-thread fallback) ---------- */
 var solverReady=false, solverFailed=false, worker=null, reqId=0, pending={};
 var CDN=['https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/cube.js','https://cdn.jsdelivr.net/npm/cubejs@1.3.2/lib/solve.js'];
-function needsCubejs(){ return T_.solver==='vc'; }
+function needsCubejs(){ return T_.solver==='vc' || T_.solver==='morphix'; }
 function setPill(){ var p=$('solverPill'); var ready=!needsCubejs()||solverReady; p.className='pill '+(ready?'ok':'busy'); p.textContent= needsCubejs()&&solverFailed?T('solverFail'):(ready?T('solverReady'):(wantSolve?T('solverWait'):T('solverLoading'))); }
 function initSolver(){
   if(typeof Cube==='undefined'){ solverFailed=true; setPill(); return; }
@@ -2036,6 +2309,9 @@ function runSolve(auto){
   var base=colors.slice();
   if(!needsCubejs()){ solution={base:base, moves:a.moves.slice()}; if(auto!==true) showView('solve'); startPlayer(); return; }
   if(!solverReady){ wantSolve=true; setPill(); return; }
+  if(T_.solver==='morphix'){ $('solveBtn').disabled=true; $('solveBtn').textContent=T('computing');
+    mxSolve(a, function(r){ $('solveBtn').textContent=T('solve'); $('solveBtn').disabled=false; if(!r){ toast(T('stUnsolvable')); return; }
+      solution={base:r.base, moves:r.moves, cols:base}; if(auto!==true) showView('solve'); startPlayer(); }); return; }
   var opts=a.options.slice(0,4);
   $('solveBtn').disabled=true; $('solveBtn').textContent=T('computing');
   solveStrings(opts.map(function(o){return o.faces.map(function(f){return FL[f];}).join('');}), function(res){
@@ -2082,8 +2358,9 @@ function polyGeo(pts){ var g=new THREE.BufferGeometry(), v=[]; for(var i=1;i<pts
 function build3d(){
   if(slots){ slots.all.forEach(function(o){ root.remove(o); }); }
   bodyMat=bodyMat||new THREE.MeshLambertMaterial({color:0x15171c, side:THREE.DoubleSide});
-  var s=P.kind==='pyraminx'? 0.62 : (P.dims? 3/Math.max.apply(null,P.dims) : 1);
+  var s=P.kind==='pyraminx'? 0.62 : P.kind==='morphix'? 0.9 : (P.dims? 3/Math.max.apply(null,P.dims) : 1);
   slots={st:[], bodies:[], all:[], scale:s};
+  if(P.kind==='morphix'){ buildMorph3d(); slotsFor=ptype; return; }
   P.st.forEach(function(st,i){
     var pts=st.poly.map(function(q){ return PZ.add(q, PZ.mul(st.n,0.012)); });
     var m=new THREE.Mesh(polyGeo(pts), bodyMat); m.userData.i=i; m.scale.setScalar(s); root.add(m); slots.st.push(m); slots.all.push(m);
@@ -2102,14 +2379,40 @@ function paint3d(state){
   if(!slots||slotsFor!==ptype) build3d();
   if(!stickerMats||matsFor!==palName()){ stickerMats=COLORS.map(function(c){ return new THREE.MeshLambertMaterial({color:c.hex, side:THREE.DoubleSide}); }); matsFor=palName(); }
   holeMat=holeMat||new THREE.MeshLambertMaterial({color:0x15171c, side:THREE.DoubleSide});
+  if(P.kind==='morphix'){ paintMorph(state); return; }
   slots.st.forEach(function(m,i){ var c=state[i]; m.visible=c!=null || !isHole(i); m.material= c==null? holeMat : stickerMats[c]; });
   if(T_.hole) slots.st.forEach(function(m,i){ if(isHole(i)) m.visible=false; });
 }
 function buildCube(state){ paint3d(state); }
+/* Mastermorphix: one solid per cubie (the cubie cut by the four faces) carrying its own stickers.
+   Quarter turns change the shape, so pieces keep their own turn instead of trading colors. */
+function buildMorph3d(){
+  var M=P.M, toD=function(q){ return [PZ.dot(M[0],q),PZ.dot(M[1],q),PZ.dot(M[2],q)]; };
+  slots.groups=[];
+  P.cubies.forEach(function(p,pid){ var g=new THREE.Group(), polys=[];
+    var bx=P.cubieBox(p).map(function(r){ var m=(r[0]+r[1])/2, h=(r[1]-r[0])/2-0.01; return [m-h,m+h]; });
+    for(var a=0;a<3;a++) for(var sg=0;sg<2;sg++){ var b1=(a+1)%3, b2=(a+2)%3, v=function(i,j){ var q=[0,0,0]; q[a]=bx[a][sg]; q[b1]=bx[b1][i]; q[b2]=bx[b2][j]; return q; };
+      var poly=[v(0,0),v(1,0),v(1,1),v(0,1)];
+      P.NN.forEach(function(n){ poly=PZ.clipPoly(poly,n,P.C-0.01); }); if(poly.length>=3) polys.push(poly.map(toD)); }
+    P.st.forEach(function(st){ if(st.piece===pid) polys.push(st.full.map(function(q){ return PZ.add(q,PZ.mul(st.n,-0.004)); })); });
+    polys.forEach(function(poly){ g.add(new THREE.Mesh(polyGeo(poly), bodyMat)); });
+    g.userData={pid:pid, home:p, st:[]};
+    P.st.forEach(function(st,i){ if(st.piece!==pid) return; var m=new THREE.Mesh(polyGeo(st.poly.map(function(q){ return PZ.add(q,PZ.mul(st.n,0.012)); })), bodyMat); m.userData.i=i; g.add(m); g.userData.st.push(m); });
+    root.add(g); slots.groups.push(g); slots.all.push(g); });
+}
+function paintMorph(state){
+  var M=P.M; slots.groups.forEach(function(g){ var i=MX.cIdx(g.userData.home), R=state.R[i];
+    var D=[0,1,2].map(function(r){ return [0,1,2].map(function(c){ var x=0; for(var a=0;a<3;a++) for(var b=0;b<3;b++) x+=M[r][a]*R[a*3+b]*M[c][b]; return x; }); });
+    var m4=new THREE.Matrix4().set(D[0][0],D[0][1],D[0][2],0, D[1][0],D[1][1],D[1][2],0, D[2][0],D[2][1],D[2][2],0, 0,0,0,1);
+    g.position.set(0,0,0); g.quaternion.setFromRotationMatrix(m4);
+    g.userData.st.forEach(function(m){ var st=P.st[m.userData.i]; m.material=stickerMats[state.fcol[st.K]]; }); });
+}
 function animateMove(m,dur,cb){
   var mv=P.moves[m]; if(!mv){ cb&&cb(); return; }
   var pivot=new THREE.Group(); root.add(pivot);
-  var layer=slots.st.filter(function(o){ return mv.test(P.st[o.userData.i]); }).concat(slots.bodies.filter(function(o){ return mv.test(o.userData.s); }));
+  var layer= P.kind==='morphix' ? slots.groups.filter(function(g){ var c=new THREE.Vector3(g.userData.home[0],g.userData.home[1],g.userData.home[2]);
+      var M=P.M; c.set(PZ.dot(M[0],g.userData.home),PZ.dot(M[1],g.userData.home),PZ.dot(M[2],g.userData.home)).applyQuaternion(g.quaternion); return c.dot(new THREE.Vector3(mv.axis[0],mv.axis[1],mv.axis[2]))>0.5; }) :
+    slots.st.filter(function(o){ return mv.test(P.st[o.userData.i]); }).concat(slots.bodies.filter(function(o){ return mv.test(o.userData.s); }));
   layer.forEach(function(o){ pivot.attach(o); });
   var axis=new THREE.Vector3(mv.axis[0],mv.axis[1],mv.axis[2]);
   if(Math.abs(mv.ang)>2) dur*=1.4;
@@ -2126,6 +2429,8 @@ var pos=0, playing=false;
 function speed(){ return 1350-$('speed').value; }
 var VERT={en:{U:'top',L:'left',R:'right',B:'back'}, hu:{U:'felső',L:'bal',R:'jobb',B:'hátsó'}};
 function explain(m){ var f=m[0], s=m.slice(1), dir= s==="'"?T('ccw'):(s==='2'?T('half'):T('cw'));
+  if(P.kind==='morphix'){ var ks=MX.facesOf(MX.AX[f]), fc=solution.base.fcol;
+    return '<strong>'+T('mxLayer',cname(fc[ks[0]])+'–'+cname(fc[ks[1]]),dir)+'</strong>'+T('mxLook'); }
   if(P.kind==='pyraminx'){ var tip=f===f.toLowerCase(); return '<strong>'+T(tip?'pyraTip':'pyraLayer',VERT[lang][f.toUpperCase()],dir)+'</strong>'+T('pyraLook'); }
   if(f!==f.toUpperCase()) return '<strong>'+T('moveSlice',FT().name[f.toUpperCase()],dir)+'</strong>'+T('lookFrom',FT().view[f.toUpperCase()]);
   return '<strong>'+T('moveTitle',FT().name[f],dir)+'</strong>'+(s==='2'?T('anyDir'):T('lookFrom',FT().view[f])); }
@@ -2136,10 +2441,11 @@ function startPlayer(){
   renderMoves(); updateUI(); renderLegend();
 }
 function startPlayerText(){ var b=solution.base;
+  if(P.kind==='morphix'){ $('orient').innerHTML=T('orientMx',cname(solution.cols[FCELLS[0][0]])); return; }
   if(P.kind==='pyraminx'){ var tipF=FCELLS[0][0]; $('orient').innerHTML=T('orientPyra',cname(b[tipF])); return; }
   var h=P.dims.map(function(d){ return (d-1)/2; }), want=function(fi){ return P.st.findIndex(function(s){ return s.face===fi && s.cubie[0]===h[0]&&s.cubie[1]===h[1]&&s.cubie[2]===h[2]; }); };
   $('orient').innerHTML=T('orient',cname(b[want(2)]),cname(b[want(0)]),cname(b[want(1)])); }
-function renderLegend(){ var l=$('legend'); if(!l) return; l.innerHTML= P.kind==='pyraminx' ? T('legendPyra') : T('legendCube')+(ptype==='c444'?T('legendSlice'):''); }
+function renderLegend(){ var l=$('legend'); if(!l) return; l.innerHTML= P.kind==='morphix' ? T('legendMx') : P.kind==='pyraminx' ? T('legendPyra') : T('legendCube')+(ptype==='c444'?T('legendSlice'):''); }
 function renderMoves(){
   var el=$('moves'); el.innerHTML='';
   solution.moves.forEach(function(m,i){ var b=document.createElement('button'); b.textContent=m; b.onclick=function(){ jump(i+1); }; el.appendChild(b); });
@@ -2153,7 +2459,7 @@ function updateUI(){
   Array.prototype.forEach.call($('moves').children,function(b,i){ b.className= i<pos?'done':(i===pos?'cur':''); });
   $('bPlay').textContent=playing?'❚❚':'▶'; $('bPlay').setAttribute('aria-label',T(playing?'aPause':'aPlay'));
 }
-function stateAt(k){ return PZ.apply(P, solution.base, solution.moves.slice(0,k)); }
+function stateAt(k){ if(P.kind==='morphix') return {R:MX.applyMoves(solution.base.R, solution.moves.slice(0,k)), fcol:solution.base.fcol}; return PZ.apply(P, solution.base, solution.moves.slice(0,k)); }
 function next(cb){ if(animating||!solution||pos>=solution.moves.length){ cb&&cb(false); return; }
   var m=solution.moves[pos]; pos++; updateUI(); if(!renderer){ cb&&cb(true); return; }
   animateMove(m,speed(),function(){ paint3d(stateAt(pos)); cb&&cb(true); }); }
