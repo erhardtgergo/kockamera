@@ -809,7 +809,7 @@ var PZ = (function(){
   function planePoly(n,C){ var nn=norm(n), u=norm(cross(nn,Math.abs(nn[2])<0.9?[0,0,1]:[1,0,0])), v=cross(nn,u), c0=mul(nn,C/Math.sqrt(dot(n,n)));
     return [add(c0,mul(u,20)), add(c0,add(mul(u,-10),mul(v,17.4))), add(c0,add(mul(u,-10),mul(v,-17.4)))]; }
   function morphix(opt){ opt=opt||{};
-    var C=1.8, NN=[[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]];
+    var C=opt.C||1.8, NN=[[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]];
     var r=Math.sqrt(8)/3, V={U:[0,1,0], L:[-r*Math.sqrt(3)/2,-1/3,r/2], R:[r*Math.sqrt(3)/2,-1/3,r/2], B:[0,-1/3,-r]};
     /* cube-frame tips (each opposite one face) placed on the pyraminx vertices: solve M*t = v */
     var TIP={U:[1,1,-1], L:[-1,1,1], R:[1,-1,1], B:[-1,-1,-1]};
@@ -1505,7 +1505,7 @@ var PT = {
 var TYPE_ORDER=['void','c333','c222','c444','floppy','pyra','morph'];
 function isTri(Pz){ Pz=Pz||P; return Pz.kind==='pyraminx'; }
 function isMorph(){ return ptype==='morph'; }
-var MP=null; function mxGeo(){ return MP||(MP=PZ.morphix({cubeFrame:true, E:3.3})); }  /* the real shape, for the 3D view */
+var MP=null; function mxGeo(){ return MP||(MP=PZ.morphix({cubeFrame:true, E:3.3, C:2})); }  /* the real shape, for the 3D view */
 var ptype='void'; try{ var tv=localStorage.getItem('lk-type'); if(PT[tv]) ptype=tv; }catch(e){}
 var P, T_, NS, HOLE, SCAN, FCELLS;   /* current puzzle, its type, sticker count, hole stickers, scan order, cells per face */
 
@@ -2556,16 +2556,16 @@ function paint3d(state){
 function buildCube(state){ paint3d(state); }
 /* Mastermorphix: one solid per cubie (the cubie cut by the four faces) carrying its own stickers.
    Quarter turns change the shape, so pieces keep their own turn instead of trading colors. */
-/* The real puzzle is a pillowed tetrahedron: faces bulge out, tips and edges are rounded. Every point of a
-   piece is moved along its direction from the center (by where it sits when solved, so pieces stay rigid). */
-function pillow(q){ var r=Math.hypot(q[0],q[1],q[2]); if(r<1e-6) return q; var G=mxGeo(), m=-1e9;
-  G.NN.forEach(function(n){ m=Math.max(m,(n[0]*q[0]+n[1]*q[1]+n[2]*q[2])/r); }); var rt=G.C/m, f=Math.pow(1.8/rt,0.32); return [q[0]*f,q[1]*f,q[2]*f]; }
-function polyGeoP(pts, lift){ var tris=[], v=[];
+/* The real puzzle is a pillowed tetrahedron (tips at the corners of a cube of half size 2, cut at 1/4 of
+   that, as in the exact model Gergő sent): every point is pulled toward a sphere by its distance from the
+   center, using where it sits when solved, so pieces stay rigid. Pieces sit slightly apart for crisp seams. */
+function pillow(q){ var r=Math.hypot(q[0],q[1],q[2]); if(r<1e-6) return q; var f=0.58+0.42*(2.64/r); return [q[0]*f,q[1]*f,q[2]*f]; }
+function polyGeoP(pts, lift, off){ var tris=[], v=[];
   for(var i=1;i<pts.length-1;i++) tris.push([pts[0],pts[i],pts[i+1]]);
   var mid=function(a,b){ return [(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2]; }, len=function(a,b){ return Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]); };
   for(var it=0;it<6;it++){ var nx=[], split=false; tris.forEach(function(t){ var l=[len(t[0],t[1]),len(t[1],t[2]),len(t[2],t[0])], mx=Math.max.apply(null,l);
       if(mx<0.22){ nx.push(t); return; } split=true; var k=l.indexOf(mx), a=t[k], b=t[(k+1)%3], c=t[(k+2)%3], m=mid(a,b); nx.push([a,m,c],[m,b,c]); }); tris=nx; if(!split) break; }
-  tris.forEach(function(t){ t.forEach(function(q){ var p=pillow(q); if(lift){ var r=Math.hypot(p[0],p[1],p[2]); p=p.map(function(x){ return x*(1+lift/r); }); } v.push(p[0],p[1],p[2]); }); });
+  tris.forEach(function(t){ t.forEach(function(q){ var p=pillow(q); if(lift){ var r=Math.hypot(p[0],p[1],p[2]); p=p.map(function(x){ return x*(1+lift/r); }); } if(off) p=[p[0]+off[0],p[1]+off[1],p[2]+off[2]]; v.push(p[0],p[1],p[2]); }); });
   var g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(v,3)); g.computeVertexNormals(); return g; }
 function buildMorph3d(){
   var G=mxGeo(), M=G.M, mxBody=new THREE.MeshLambertMaterial({color:0xdcd9d2, side:THREE.DoubleSide}), toD=function(q){ return [PZ.dot(M[0],q),PZ.dot(M[1],q),PZ.dot(M[2],q)]; };
@@ -2576,10 +2576,12 @@ function buildMorph3d(){
       var poly=[v(0,0),v(1,0),v(1,1),v(0,1)];
       G.NN.forEach(function(n){ poly=PZ.clipPoly(poly,n,G.C-0.01); }); if(poly.length>=3) polys.push(poly.map(toD)); }
     G.st.forEach(function(st){ if(st.piece===pid) polys.push(st.full); });
-    polys.forEach(function(poly){ g.add(new THREE.Mesh(polyGeoP(poly,-0.004), mxBody)); });
+    var off=p.map(function(v){ return v*0.03; });
+    polys.forEach(function(poly){ g.add(new THREE.Mesh(polyGeoP(poly,-0.004,off), mxBody)); });
     g.userData={pid:pid, home:p, st:[]};
-    G.st.forEach(function(st,i){ if(st.piece!==pid) return; var m=new THREE.Mesh(polyGeoP(st.poly,0.014), bodyMat); m.userData.i=i; g.add(m); g.userData.st.push(m); });
-    root.add(g); slots.groups.push(g); slots.all.push(g); });
+    G.st.forEach(function(st,i){ if(st.piece!==pid) return; var m=new THREE.Mesh(polyGeoP(st.poly,0.014,off), bodyMat); m.userData.i=i; g.add(m); g.userData.st.push(m); });
+    g.scale.setScalar(0.74); root.add(g); slots.groups.push(g); slots.all.push(g); });
+  var core=new THREE.Mesh(new THREE.SphereGeometry(1.45,24,16), new THREE.MeshLambertMaterial({color:0x2a2c31})); core.scale.setScalar(0.74); root.add(core); slots.all.push(core);
 }
 function paintMorph(state){
   var G=mxGeo(), M=G.M; slots.groups.forEach(function(g){ var i=MX.cIdx(g.userData.home), R=state.R[i];
