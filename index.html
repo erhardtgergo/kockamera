@@ -107,6 +107,7 @@ button.cell.center{background:transparent;cursor:default;box-shadow:inset 0 0 0 
 button.cell.doubt{outline:2px dashed var(--warn);outline-offset:-1px}
 button.cell.manual{box-shadow:inset 0 0 0 2px rgba(0,0,0,.55)}
 .netwrap{padding-bottom:18px}
+.textstate{margin-top:12px}.textstate summary{cursor:pointer;font-weight:600}.textstate textarea{width:100%;box-sizing:border-box;font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px;border-radius:8px;border:1px solid #c9ccd3}.tshelp{font-size:.85rem;color:var(--muted)}
 .palette{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:4px}
 .swatch{min-width:0;overflow-wrap:anywhere;text-align:center;border:2px solid transparent;border-radius:10px;padding:6px 2px;background:var(--surface-2);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;font:600 .72rem var(--f-body);color:var(--ink)}
 .swatch b{width:26px;height:26px;border-radius:6px;display:block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
@@ -241,6 +242,12 @@ button.cell.erase{background:var(--surface-2)}
         <button class="btn" id="clearBtn" data-t="clear"></button>
         <button class="btn" id="diagBtn" data-t="diag"></button>
       </div>
+      <details class="textstate" id="textState" hidden>
+        <summary data-t="tsSum"></summary>
+        <p class="tshelp" data-th="tsHelp"></p>
+        <textarea id="stateText" rows="8" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea>
+        <div class="row"><button class="btn primary" id="stateLoad" data-t="tsLoad"></button><button class="btn" id="stateCopy" data-t="tsCopy"></button></div>
+      </details>
     </div>
   </section>
 
@@ -1324,6 +1331,9 @@ var STR = {
   exampleBanner:'This is an example scramble. Scan your own cube on the Scan tab, or paint the stickers here by hand.',
   fixTitle:'Fix colors and find faults',
   fixHint:'Pick a color, then tap a wrong sticker. The numbers show how many stickers each color has now. If a piece fell out, mark its place empty with <b>?</b>.',
+  tsSum:'Enter the state as text', tsLoad:'Load text', tsCopy:'Copy as text', tsCopied:'Copied the state as text.', tsLoaded:'Loaded. Check the net, then find the solution.',
+  tsBad:function(m){ return 'Could not read the text: '+m; },
+  tsHelp:'One line per side, in scan order: <b>F</b> front, <b>R</b> right, <b>B</b> back, <b>L</b> left, <b>U</b> up, <b>D</b> down, each seen as when scanning. A side is 3×3 cells, each cell split into 4 quarters, so 6 rows of 6 letters, top to bottom, left to right: <b>R</b> red, <b>G</b> green, <b>B</b> blue, <b>Y</b> yellow, <b>W</b> white plastic, <b>?</b> unknown. Spaces are ignored. Example: <code>F: RWWBGW YWWWGR …</code>',
   solve:'Find solution', newExample:'New example scramble', clear:'Clear', diag:'Copy diagnostics', diagDone:'Diagnostics copied. Paste them into the chat.', computing:'Computing…',
   empty:'empty', emptyAria:'Empty place (missing piece)', unknown:'unknown', centerAria:function(f){return f+' face center (hole)';}, cellAria:function(f,k,c){return f+' face, cell '+k+': '+c;},
   stOk:'The scan is valid and the cube can be solved.',
@@ -1425,6 +1435,9 @@ var STR = {
   exampleBanner:'Ez egy példa keverés. A saját kockádat a Beolvasás fülön olvashatod be, vagy itt kézzel is kiszínezheted.',
   fixTitle:'Színek javítása és hibakereső',
   fixHint:'Válassz színt, majd koppints a rossz matricára. A számok mutatják, most hány matrica van az egyes színekből. Ha egy darab kiesett, a helyét jelöld üresnek a <b>?</b> gombbal.',
+  tsSum:'Állapot megadása szövegként', tsLoad:'Szöveg betöltése', tsCopy:'Másolás szövegként', tsCopied:'Kimásoltam az állapotot szövegként.', tsLoaded:'Betöltve. Nézd át a hálót, aztán keresd meg a megoldást.',
+  tsBad:function(m){ return 'Nem tudtam értelmezni a szöveget: '+m; },
+  tsHelp:'Oldalanként egy sor, a beolvasás sorrendjében: <b>F</b> elöl, <b>R</b> jobb, <b>B</b> hátul, <b>L</b> bal, <b>U</b> fent, <b>D</b> lent, mindegyik úgy nézve, ahogy beolvasáskor. Egy oldal 3×3 cella, minden cella 4 negyedre osztva, így 6 sor 6 betűvel, fentről lefelé, balról jobbra: <b>R</b> piros, <b>G</b> zöld, <b>B</b> kék, <b>Y</b> sárga, <b>W</b> fehér műanyag, <b>?</b> ismeretlen. A szóközök nem számítanak. Példa: <code>F: RWWBGW YWWWGR …</code>',
   solve:'Megoldás keresése', newExample:'Új példa keverés', clear:'Törlés', diag:'Diagnosztika másolása', diagDone:'Kimásoltam a diagnosztikát. Illeszd be a csetbe.', computing:'Számolás…',
   empty:'üres', emptyAria:'Üres hely (hiányzó darab)', unknown:'ismeretlen', centerAria:function(f){return f+' oldal közepe (lyuk)';}, cellAria:function(f,k,c){return f+' oldal '+k+'. mező: '+c;},
   stOk:'A beolvasás rendben van, a kocka megoldható.',
@@ -2228,7 +2241,7 @@ function renderNet(){
     var l=document.createElement('span'); l.className='lbl'; l.textContent=F.name+' · '+FT().name[F.name]; box.appendChild(l);
     net.appendChild(box);
   });
-  renderPalette(); $('exampleBanner').hidden=!isExample; checkState(diag.analysis, diag.kind);
+  renderPalette(); $('exampleBanner').hidden=!isExample; $('textState').hidden=!isMorph(); checkState(diag.analysis, diag.kind);
   var nd=Object.keys(doubt).filter(function(i){return !manual[i];}).length; $('doubtNote').hidden=!nd||isExample; $('doubtNote').textContent=T('doubtNote',nd);
 }
 function fOf(i){ return P.faces[faceOf(i)].name; }
@@ -2431,6 +2444,21 @@ $('diagBtn').onclick=function(){ var t=diagText(), done=function(){ toast(T('dia
   var fallback=function(){ var ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select(); try{ document.execCommand('copy'); }catch(e){} ta.remove(); done(); };
   if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback); else fallback(); };
 $('clearBtn').onclick=function(){ refine=null; finishAt=0; resetAuto(); doubt={}; colors.fill(null); raw.fill(null); manual.fill(false); scanned=SCAN.map(function(){ return false; }); isExample=false; scanIdx=0; invalidateSolution(); renderNet(); renderSteps(); };
+/* Mastermorphix state as text: per side 6x6 quarter letters, as seen while scanning */
+var MXL='RGBYW';
+function mxSeen(fi){ var out=new Array(36); P.faces[fi].cells.forEach(function(i){ var u=seenXY(fi,P.st[i].uv), c=Math.floor((u[0]+1.5)/0.5+1e-6), r=Math.floor((u[1]+1.5)/0.5+1e-6); out[r*6+c]=i; }); return out; }
+function stateToText(){ return SCAN.map(function(fi){ var m=mxSeen(fi), rows=[]; for(var r=0;r<6;r++){ var t=''; for(var c=0;c<6;c++){ var x=colors[m[r*6+c]]; t+= x==null? '?' : MXL[x]; } rows.push(t); }
+    return P.faces[fi].name+': '+rows.join(' '); }).join('\n'); }
+function textToState(txt){ var got={}, err=null;
+  txt.split(/\n|;/).forEach(function(line){ var m=line.match(/^\s*([URFDLB])\s*[:=]?\s*(.*)$/i); if(!m){ if(line.trim()) err=err||line.trim().slice(0,20); return; }
+    var ch=m[2].toUpperCase().replace(/[^RGBYW?.]/g,''); if(ch.length!==36){ err=err||(m[1].toUpperCase()+': '+ch.length+'/36'); return; } got[m[1].toUpperCase()]=ch; });
+  if(err) return err; var miss=P.faces.filter(function(f){ return !got[f.name]; }).map(function(f){ return f.name; }); if(miss.length) return miss.join(', ')+' ?';
+  colors.fill(null); raw.fill(null); doubt={}; weak={};
+  P.faces.forEach(function(f,fi){ var m=mxSeen(fi), ch=got[f.name]; for(var k=0;k<36;k++){ var x=MXL.indexOf(ch[k]); colors[m[k]]= x<0? null : x; manual[m[k]]=x>=0; } });
+  isExample=false; scanned=SCAN.map(function(){ return true; }); mxCache={}; invalidateSolution(); return null; }
+$('stateLoad').onclick=function(){ var e=textToState($('stateText').value); if(e){ toast(T('tsBad',e)); return; } toast(T('tsLoaded')); renderNet(); renderSteps(); };
+$('stateCopy').onclick=function(){ var t=stateToText(); $('stateText').value=t; var done=function(){ toast(T('tsCopied')); };
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, done); else done(); };
 $('exampleBtn').onclick=function(){ loadExample(); renderNet(); renderSteps(); };
 function randomMoves(names,n){ var out=[], last=''; while(out.length<n){ var m=names[Math.floor(Math.random()*names.length)]; if(m[0]===last) continue; last=m[0]; out.push(m); } return out; }
 function loadExample(){ doubt={};
@@ -2702,7 +2730,7 @@ setTimeout(initSolver, 300);
 window.__vc={ loadDiag:function(d){ setType(d.type); if(d.scheme!==scheme) setScheme(d.scheme); resetAuto(); doubt={}; colors.fill(null); raw.fill(null); manual.fill(false); isExample=false;
     d.faces.forEach(function(F){ var fi=P.faces.findIndex(function(f){ return f.name===F.face; }); F.cells.forEach(function(c,k){ if(!c) return; var r=[c[0],c[1],c[2]]; if(c[3]) r.glare=true; raw[P.faces[fi].cells[k]]=r; }); });
     scanned=SCAN.map(function(){ return true; }); classifyAll(); var fx=d.noFix? false : fixOrientation(); var a=currentAnalysis(); return {colors:colors.slice(), doubt:Object.keys(doubt).map(Number), status:a.status, fixed:fx, raw:raw.map(function(r){ return r&&[r[0],r[1],r[2]]; })}; }, diagText:function(){ return diagText(); }, confirmTest:function(i){ doubt={}; weak={}; doubt[i]=1; var h=parseInt(COLORS[colors[i]].hex.slice(1),16); raw[i]=[h>>16,(h>>8)&255,h&255]; var t=performance.now(); var r=confirmByRules()>0; return [r, Math.round(performance.now()-t)]; }, weakA:function(){ return weak; }, rawA:function(){ return raw; }, doubtA:function(){ return doubt; }, kinds:function(){ return kinds(); }, PT:PT, guess:guess, guide:guide, sampleCells:sampleCells, prelim:prelim, draw:draw, setType:setType, fresh:function(){ drawFrame(); if(scanMode==='auto') det=detectNow(); return sampleCells(); },
-  get colors(){return colors;}, get solution(){ return solution; }, analysis:function(){ return currentAnalysis(); }, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
+  get colors(){return colors;}, stateToText:function(){ return stateToText(); }, textToState:function(t){ return textToState(t); }, get solution(){ return solution; }, analysis:function(){ return currentAnalysis(); }, get scanned(){return scanned;}, get P(){ return P; }, analyze:function(){ return currentAnalysis(); },
   setColors:function(c){ colors=c.slice(); isExample=false; renderNet(); },
   inferTest:function(k){ loadExample(); var full=colors.slice(), f=SCAN[k]; scanned=SCAN.map(function(){ return true; }); scanned[k]=false; for(var c=0;c<9;c++) if(c!==4) colors[f*9+c]=null; var res=inferLastFace(); return [k,res,colors.join()===full.join(),window.__infN]; },
   dup:function(){ drawFrame(); det=detectNow(); var sm=sampleCells(); return sm? findDuplicate(sm) : -2; }, rawPre:function(){ return raw.map(function(r){ return r?prelim(r):null; }); } };
