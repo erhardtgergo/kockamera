@@ -823,13 +823,13 @@ var PZ = (function(){
     var faceK=FD.map(function(fd){ var t=TIP[fd[1]]; return NN.findIndex(function(n){ return n[0]===-t[0]&&n[1]===-t[1]&&n[2]===-t[2]; }); });
     P.faceK=faceK;
     FD.forEach(function(fd,fi){ var n=NN[faceK[fi]], poly=planePoly(n,C);
-      for(var a=0;a<3;a++){ var e=[0,0,0]; e[a]=1; poly=clipPoly(poly,e,1.62); poly=clipPoly(poly,mul(e,-1),1.62); }
+      for(var a=0;a<3;a++){ var e=[0,0,0]; e[a]=1; poly=clipPoly(poly,e,opt.E||1.62); poly=clipPoly(poly,mul(e,-1),opt.E||1.62); }
       var dn=norm(M(n)), c=M(mul(n,C/3)), up=norm(sub(V[fd[2][0]], mul(dn,dot(V[fd[2][0]],dn))));
       P.faces.push({name:fd[0], n:dn, up:up, c:c, verts:poly.map(M), K:faceK[fi]}); });
     var cubies=[];
     /* outer cubie faces reach out a little past the plain cube (to E), so the tips come out nearly sharp
        and the faces' edges show only a thin bevel, close to the real puzzle's bulging faces */
-    var E=1.62;
+    var E=opt.E||1.62;
     function cubieBox(p){ return p.map(function(v){ return v>0? [0.5,E] : (v<0? [-E,-0.5] : [-0.5,0.5]); }); }
     P.cubieBox=cubieBox;
     for(var x=-1;x<=1;x++) for(var y=-1;y<=1;y++) for(var z=-1;z<=1;z++){ var p=[x,y,z]; if(!x&&!y&&!z) continue;
@@ -1291,7 +1291,7 @@ var STR = {
    ['Left side (L)','One more quarter turn in the same direction.'],
    ['Top face (U)','From here, just tip the top toward the camera (the left side goes down). Follow the arrow.'],
    ['Bottom face (D)','Tip it on by a half turn the way the arrow shows, so the bottom faces the camera.'] ],
-  scanMorph:[ ['Front face (F)','Hold the Mastermorphix like a cube, as it is now (scrambled is fine). Point one side at the camera and fit it into the 3×3 frame. This is the front. Keep the same side on top.'],
+  scanMorph:[ ['Front face (F)','Hold the Mastermorphix like a cube, as it is now (scrambled is fine). Point one side at the camera. Drag the four round corners of the frame onto the four corners of that side (the frame need not be square), then tap the picture. This is the front. Keep the same side on top.'],
    ['Right face (R)','Turn it about the vertical axis so the side on the right of the picture faces the camera (follow the arrow). Keep the top on top.'],
    ['Back face (B)','Another quarter turn in the same direction.'],
    ['Left face (L)','One more quarter turn in the same direction.'],
@@ -1392,7 +1392,7 @@ var STR = {
    ['Bal oldal (L)','Még egy negyed fordulat ugyanabba az irányba.'],
    ['Felső lap (U)','Innen csak billentsd úgy, hogy a teteje forduljon a kamera felé (a bal oldal lefelé megy). Kövesd a nyilat.'],
    ['Alsó lap (D)','Billentsd tovább egy fél fordulattal a nyíl szerint, hogy az alja nézzen a kamerába.'] ],
-  scanMorph:[ ['Elülső oldal (F)','Tartsd a Mastermorphixot kockaként, úgy ahogy most van (összekeverve is jó). Fordítsd az egyik oldalát a kamera felé, és illeszd a 3×3-as keretbe. Ez lesz az elülső oldal. Végig ugyanaz az oldal legyen felül.'],
+  scanMorph:[ ['Elülső oldal (F)','Tartsd a Mastermorphixot kockaként, úgy ahogy most van (összekeverve is jó). Fordítsd az egyik oldalát a kamera felé. A keret négy kerek sarkát húzd rá az oldal négy sarkára (nem kell négyzetnek lennie), aztán koppints a képre. Ez lesz az elülső oldal. Végig ugyanaz az oldal legyen felül.'],
    ['Jobb oldal (R)','Forgasd el függőleges tengely körül úgy, hogy a képen jobbra lévő oldal kerüljön szembe a kamerával (kövesd a nyilat). A teteje maradjon felül.'],
    ['Hátsó oldal (B)','Forgasd tovább ugyanabba az irányba, egy negyed fordulattal.'],
    ['Bal oldal (L)','Még egy negyed fordulat ugyanabba az irányba.'],
@@ -1505,7 +1505,7 @@ var PT = {
 var TYPE_ORDER=['void','c333','c222','c444','floppy','pyra','morph'];
 function isTri(Pz){ Pz=Pz||P; return Pz.kind==='pyraminx'; }
 function isMorph(){ return ptype==='morph'; }
-var MP=null; function mxGeo(){ return MP||(MP=PZ.morphix({cubeFrame:true})); }  /* the real shape, for the 3D view */
+var MP=null; function mxGeo(){ return MP||(MP=PZ.morphix({cubeFrame:true, E:3.3})); }  /* the real shape, for the 3D view */
 var ptype='void'; try{ var tv=localStorage.getItem('lk-type'); if(PT[tv]) ptype=tv; }catch(e){}
 var P, T_, NS, HOLE, SCAN, FCELLS;   /* current puzzle, its type, sticker count, hole stickers, scan order, cells per face */
 
@@ -1837,7 +1837,9 @@ function loadPhoto(file){
 }
 ['photoIn','photoIn2','galleryIn'].forEach(function(id){ $(id).onchange=function(e){ loadPhoto(e.target.files[0]); e.target.value=''; }; });
 $('camBtn').onclick=startCam; $('camBtn2').onclick=startCam;
-$('guideSize').oninput=function(e){ guide.s=e.target.value/100; draw(); };
+$('guideSize').oninput=function(e){ var old=guide.s; guide.s=e.target.value/100;
+  if(quad){ var c=[0,0]; quad.forEach(function(p){ c[0]+=p[0]/4; c[1]+=p[1]/4; }); var f=guide.s/old; quad=quad.map(function(p){ return [c[0]+(p[0]-c[0])*f, c[1]+(p[1]-c[1])*f]; }); }
+  draw(); };
 
 /* Per face: sticker positions in units of the sticker pitch (for the tracker), and the extent of the face (for the grid). */
 var GRIDS={};
@@ -1903,12 +1905,22 @@ function curFace(){ return SCAN[scanIdx]; }
 /* the grid box: the face's extent fitted into a square guide */
 function gbox(){ var G=GRIDS[curFace()], e=G.ext, w=e.x1-e.x0, h=e.y1-e.y0, side=guide.s*Math.min(cv.width,cv.height), k=side/Math.max(w,h);
   var cx=guide.cx*cv.width, cy=guide.cy*cv.height; return {k:k, cx:cx-(e.x0+e.x1)/2*k, cy:cy-(e.y0+e.y1)/2*k, side:side, w:w*k, h:h*k, ox:cx-w*k/2, oy:cy-h*k/2}; }
+/* Mastermorphix: its sides bulge and are rarely square on screen, so the frame has four corners that
+   can be dragged onto the corners of the side (positions kept as fractions of the picture). */
+var quad=null;
+function mxQuad(){ if(!quad){ var g=gbox(); quad=[[g.ox,g.oy],[g.ox+g.w,g.oy],[g.ox+g.w,g.oy+g.h],[g.ox,g.oy+g.h]].map(function(p){ return [p[0]/cv.width, p[1]/cv.height]; }); } return quad; }
+/* a point of the face (grid units) on screen */
+function gmap(g,x,y){ if(!isMorph()) return [g.cx+x*g.k, g.cy+y*g.k];
+  var e=GRIDS[curFace()].ext, u=(x-e.x0)/(e.x1-e.x0), v=(y-e.y0)/(e.y1-e.y0), q=mxQuad();
+  var X=(1-u)*(1-v)*q[0][0]+u*(1-v)*q[1][0]+u*v*q[2][0]+(1-u)*v*q[3][0], Y=(1-u)*(1-v)*q[0][1]+u*(1-v)*q[1][1]+u*v*q[2][1]+(1-u)*v*q[3][1];
+  return [X*cv.width, Y*cv.height]; }
+function quadSide(){ var q=mxQuad(), d=function(a,b){ return Math.hypot((q[a][0]-q[b][0])*cv.width,(q[a][1]-q[b][1])*cv.height); }; return (d(0,1)+d(1,2)+d(2,3)+d(3,0))/4; }
 /* Sample points. Corner stickers on rounded void cubes are cut by the circle inscribed in the face,
    so corner samples sit pulled in toward the face center; edge samples sit slightly outward, away from the hole. */
 function gridPoint(i,g){ var s=P.st[i], u=seenXY(curFace(),s.uv), G=GRIDS[curFace()], k=1, pw=G.pitch*0.42;
   if(T_.hole){ var corner=Math.abs(u[0])>0.5&&Math.abs(u[1])>0.5; k= corner? 0.8 : 1.06; pw= corner? 0.34 : 0.42; }
   else if(P.kind==='pyraminx') pw=G.pitch*0.32;
-  else if(isMorph()) pw=G.pitch*0.22;
+  else if(isMorph()){ var m=gmap(g,u[0],u[1]); return {x:m[0], y:m[1], pw:quadSide()/3*0.22}; }
   return {x:g.cx+u[0]*k*g.k, y:g.cy+u[1]*k*g.k, pw:pw*g.k}; }
 var scanMode='auto'; try{ var smv=localStorage.getItem('lk-mode'); if(smv==='grid') scanMode='grid'; }catch(e){}
 var det=null, small=document.createElement('canvas'), sctx=small.getContext('2d',{willReadFrequently:true});
@@ -1960,9 +1972,10 @@ function draw(){
   var samp=sampleCells(), g=gbox(), cells=FCELLS[curFace()], lw=Math.max(2,cv.width/300), glareN=0, G=GRIDS[curFace()];
   ctx.save(); ctx.lineWidth=lw; ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.shadowColor='rgba(0,0,0,.6)'; ctx.shadowBlur=4;
   var P9= isMorph() ? PT.c333.P : P;   /* Mastermorphix: show the 9 cubie faces, the samples sit in their quarters */
-  (isMorph()? P9.faces[curFace()].cells : cells).forEach(function(i){ var q=P9.st[i].poly2.map(function(v){ return seenXY(curFace(),v); }); ctx.beginPath(); q.forEach(function(v,j){ var x=g.cx+v[0]*g.k, y=g.cy+v[1]*g.k; j?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.closePath();
+  (isMorph()? P9.faces[curFace()].cells : cells).forEach(function(i){ var q=P9.st[i].poly2.map(function(v){ return seenXY(curFace(),v); }); ctx.beginPath(); q.forEach(function(v,j){ var m=gmap(g,v[0],v[1]), x=m[0], y=m[1]; j?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.closePath();
     if(isHole(i)){ ctx.save(); ctx.setLineDash([lw*3,lw*3]); ctx.strokeStyle='rgba(255,255,255,.6)'; ctx.beginPath(); ctx.arc(g.cx,g.cy,g.k*0.5,0,7); ctx.stroke(); ctx.restore(); } else ctx.stroke(); });
   if(T_.hole){ ctx.setLineDash([lw*3,lw*3]); ctx.strokeStyle='rgba(255,255,255,.6)'; ctx.beginPath(); ctx.arc(g.cx,g.cy,g.side/2,0,7); ctx.stroke(); ctx.setLineDash([]); }
+  if(isMorph()){ ctx.fillStyle='rgba(255,255,255,.95)'; mxQuad().forEach(function(c){ ctx.beginPath(); ctx.arc(c[0]*cv.width,c[1]*cv.height,Math.max(10,cv.width/40),0,7); ctx.fill(); ctx.stroke(); }); }
   ctx.shadowBlur=0;
   samp.forEach(function(s,k){ if(!s) return; glareN+=dotAt(gridPoint(cells[k],g), s, lw, G.pitch*g.k*(isMorph()?0.05:0.08)); });
   $('glareNote').hidden=!glareN;
@@ -2065,9 +2078,16 @@ var lastT=0;
 function loop(t){ if(mode!=='live') return; if(video && video.readyState>=2 && (!t||t-lastT>80)){ lastT=t||0; draw(); guessTick(t||0); lightTick(t||0); autoTick(); } requestAnimationFrame(loop); }
 /* drag moves the grid; a short tap captures the face */
 (function(){ var drag=null;
-  cv.addEventListener('pointerdown',function(e){ if(!mode) return; var b=cv.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,cx:guide.cx,cy:guide.cy,w:b.width,h:b.height,t:performance.now(),moved:0}; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointerdown',function(e){ if(!mode) return; var b=cv.getBoundingClientRect(); drag={x:e.clientX,y:e.clientY,cx:guide.cx,cy:guide.cy,w:b.width,h:b.height,t:performance.now(),moved:0};
+    /* Mastermorphix frame: grab the nearest corner, or the whole frame */
+    if(isMorph() && scanMode==='grid'){ var px=(e.clientX-b.left)/b.width, py=(e.clientY-b.top)/b.height, q=mxQuad(), best=-1, bd=1e9;
+      q.forEach(function(c,k){ var d=Math.hypot((c[0]-px)*b.width,(c[1]-py)*b.height); if(d<bd){ bd=d; best=k; } });
+      drag.corner= bd<Math.max(36, b.width*0.12) ? best : -1; drag.q=q.map(function(c){ return c.slice(); }); }
+    cv.setPointerCapture(e.pointerId); });
   cv.addEventListener('pointermove',function(e){ if(!drag) return; var dx=e.clientX-drag.x, dy=e.clientY-drag.y; drag.moved=Math.max(drag.moved,Math.abs(dx)+Math.abs(dy));
     if(drag.moved<8 || scanMode==='auto') return;
+    if(drag.q){ var ux=dx/drag.w, uy=dy/drag.h, cl=function(v){ return Math.min(1,Math.max(0,v)); };
+      quad=drag.q.map(function(c,k){ return (drag.corner<0 || drag.corner===k) ? [cl(c[0]+ux), cl(c[1]+uy)] : c.slice(); }); if(mode==='photo') draw(); return; }
     guide.cx=Math.min(1,Math.max(0,drag.cx+dx/drag.w)); guide.cy=Math.min(1,Math.max(0,drag.cy+dy/drag.h)); if(mode==='photo') draw(); });
   cv.addEventListener('pointerup',function(){ if(drag && drag.moved<8 && performance.now()-drag.t<600) grab(); drag=null; });
   cv.addEventListener('pointercancel',function(){ drag=null; });
@@ -2455,16 +2475,17 @@ var solution=null, wantSolve=false;
 function invalidateSolution(){ solution=null; }
 function runSolve(auto){
   var a=checkState(); if(a.status!=='ok') return;
-  var base=colors.slice();
+  var base=colors.slice(), forType=ptype;   /* an answer that arrives after switching puzzles is dropped */
   if(!needsCubejs()){ solution={base:base, moves:a.moves.slice()}; if(auto!==true) showView('solve'); startPlayer(); return; }
   if(!solverReady){ wantSolve=true; setPill(); return; }
   if(T_.solver==='morphix'){ $('solveBtn').disabled=true; $('solveBtn').textContent=T('computing');
-    mxSolve(a, function(r){ $('solveBtn').textContent=T('solve'); $('solveBtn').disabled=false; if(!r){ toast(T('stUnsolvable')); return; }
+    mxSolve(a, function(r){ $('solveBtn').textContent=T('solve'); $('solveBtn').disabled=false; if(ptype!==forType || colors.join()!==base.join()) return; if(!r){ toast(T('stUnsolvable')); return; }
       solution={base:r.base, moves:r.moves, cols:base}; if(auto!==true) showView('solve'); startPlayer(); }); return; }
   var opts=a.options.slice(0,4);
   $('solveBtn').disabled=true; $('solveBtn').textContent=T('computing');
   solveStrings(opts.map(function(o){return o.faces.map(function(f){return FL[f];}).join('');}), function(res){
     var best=null; res.forEach(function(s){ var mv=s?s.split(/\s+/):[]; if(!best||mv.length<best.length) best=mv; });
+    if(ptype!==forType || colors.join()!==base.join()){ $('solveBtn').textContent=T('solve'); $('solveBtn').disabled=false; return; }
     solution={base:base, moves:best}; $('solveBtn').textContent=T('solve'); $('solveBtn').disabled=false;
     if(auto!==true) showView('solve'); startPlayer();
   });
@@ -2535,6 +2556,17 @@ function paint3d(state){
 function buildCube(state){ paint3d(state); }
 /* Mastermorphix: one solid per cubie (the cubie cut by the four faces) carrying its own stickers.
    Quarter turns change the shape, so pieces keep their own turn instead of trading colors. */
+/* The real puzzle is a pillowed tetrahedron: faces bulge out, tips and edges are rounded. Every point of a
+   piece is moved along its direction from the center (by where it sits when solved, so pieces stay rigid). */
+function pillow(q){ var r=Math.hypot(q[0],q[1],q[2]); if(r<1e-6) return q; var G=mxGeo(), m=-1e9;
+  G.NN.forEach(function(n){ m=Math.max(m,(n[0]*q[0]+n[1]*q[1]+n[2]*q[2])/r); }); var rt=G.C/m, f=Math.pow(1.8/rt,0.32); return [q[0]*f,q[1]*f,q[2]*f]; }
+function polyGeoP(pts, lift){ var tris=[], v=[];
+  for(var i=1;i<pts.length-1;i++) tris.push([pts[0],pts[i],pts[i+1]]);
+  var mid=function(a,b){ return [(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2]; }, len=function(a,b){ return Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]); };
+  for(var it=0;it<6;it++){ var nx=[], split=false; tris.forEach(function(t){ var l=[len(t[0],t[1]),len(t[1],t[2]),len(t[2],t[0])], mx=Math.max.apply(null,l);
+      if(mx<0.22){ nx.push(t); return; } split=true; var k=l.indexOf(mx), a=t[k], b=t[(k+1)%3], c=t[(k+2)%3], m=mid(a,b); nx.push([a,m,c],[m,b,c]); }); tris=nx; if(!split) break; }
+  tris.forEach(function(t){ t.forEach(function(q){ var p=pillow(q); if(lift){ var r=Math.hypot(p[0],p[1],p[2]); p=p.map(function(x){ return x*(1+lift/r); }); } v.push(p[0],p[1],p[2]); }); });
+  var g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(v,3)); g.computeVertexNormals(); return g; }
 function buildMorph3d(){
   var G=mxGeo(), M=G.M, mxBody=new THREE.MeshLambertMaterial({color:0xdcd9d2, side:THREE.DoubleSide}), toD=function(q){ return [PZ.dot(M[0],q),PZ.dot(M[1],q),PZ.dot(M[2],q)]; };
   slots.groups=[];
@@ -2543,10 +2575,10 @@ function buildMorph3d(){
     for(var a=0;a<3;a++) for(var sg=0;sg<2;sg++){ var b1=(a+1)%3, b2=(a+2)%3, v=function(i,j){ var q=[0,0,0]; q[a]=bx[a][sg]; q[b1]=bx[b1][i]; q[b2]=bx[b2][j]; return q; };
       var poly=[v(0,0),v(1,0),v(1,1),v(0,1)];
       G.NN.forEach(function(n){ poly=PZ.clipPoly(poly,n,G.C-0.01); }); if(poly.length>=3) polys.push(poly.map(toD)); }
-    G.st.forEach(function(st){ if(st.piece===pid) polys.push(st.full.map(function(q){ return PZ.add(q,PZ.mul(st.n,-0.004)); })); });
-    polys.forEach(function(poly){ g.add(new THREE.Mesh(polyGeo(poly), mxBody)); });
+    G.st.forEach(function(st){ if(st.piece===pid) polys.push(st.full); });
+    polys.forEach(function(poly){ g.add(new THREE.Mesh(polyGeoP(poly,-0.004), mxBody)); });
     g.userData={pid:pid, home:p, st:[]};
-    G.st.forEach(function(st,i){ if(st.piece!==pid) return; var m=new THREE.Mesh(polyGeo(st.poly.map(function(q){ return PZ.add(q,PZ.mul(st.n,0.012)); })), bodyMat); m.userData.i=i; g.add(m); g.userData.st.push(m); });
+    G.st.forEach(function(st,i){ if(st.piece!==pid) return; var m=new THREE.Mesh(polyGeoP(st.poly,0.014), bodyMat); m.userData.i=i; g.add(m); g.userData.st.push(m); });
     root.add(g); slots.groups.push(g); slots.all.push(g); });
 }
 function paintMorph(state){
